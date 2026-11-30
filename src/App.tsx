@@ -4535,6 +4535,7 @@ function EcommerceWorkspace({
   const [reportHistoryError, setReportHistoryError] = useState('')
   const [actionMessage, setActionMessage] = useState('')
   const [ownReports, setOwnReports] = useState<EcommerceDailyReport[]>([])
+  const [reportDraft, setReportDraft] = useState({ completed: '', pending: '', issues: '' })
   const [tasks, setTasks] = useState<EcommerceTask[]>([])
   const [taskError, setTaskError] = useState('')
   const [taskMessage, setTaskMessage] = useState('')
@@ -4945,8 +4946,11 @@ function EcommerceWorkspace({
 
   const submitDailyReport = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault()
-    const formElement = event.currentTarget
-    const form = new FormData(formElement)
+    const completed = reportDraft.completed.trim()
+    if (!completed) {
+      setActionMessage('Enter completed work before submitting the daily report.')
+      return
+    }
     setBusy(true)
     setActionMessage('')
     try {
@@ -4956,14 +4960,14 @@ function EcommerceWorkspace({
         body: JSON.stringify({
           action: 'submitReport',
           platform: user.role === 'E-commerce Manager' ? 'TEAM' : selectedPlatform,
-          completed: form.get('completed'),
-          pending: form.get('pending'),
-          issues: form.get('issues'),
+          completed,
+          pending: reportDraft.pending.trim(),
+          issues: reportDraft.issues.trim(),
         }),
       })
       setOwnReports(current => [result.report, ...current.filter(report => report.id !== result.report.id)])
       setReportHistoryError('')
-      formElement.reset()
+      setReportDraft({ completed: '', pending: '', issues: '' })
       setActionMessage('Daily report saved.')
     } catch (requestError) {
       setActionMessage(requestError instanceof Error ? requestError.message : 'Daily report could not be submitted.')
@@ -5118,7 +5122,7 @@ function EcommerceWorkspace({
           {showReport && <section className="panel ecommerce-section">
             <div className="panel-heading"><div><h2>Daily work report</h2><p>{user.role === 'E-commerce Manager' ? 'Submit one team report each day; resubmitting updates today’s report.' : 'One report per platform each day; new submissions update today’s report.'}</p></div></div>
             {reportHistoryError && <p className="ecommerce-error" role="alert">{reportHistoryError}</p>}
-            <form className="ecommerce-form" onSubmit={event => void submitDailyReport(event)}><label>Completed work<textarea name="completed" required rows={4} /></label><label>Pending work<textarea name="pending" rows={3} /></label><label>Issues / notes<textarea name="issues" rows={3} /></label><button className="primary" type="submit" disabled={busy}><CheckCircle2 size={15} /> Submit daily report</button></form>
+            <form className="ecommerce-form" onSubmit={event => void submitDailyReport(event)}><label>Completed work<textarea name="completed" required rows={4} value={reportDraft.completed} onChange={event => setReportDraft(current => ({ ...current, completed: event.target.value }))} /></label><label>Pending work<textarea name="pending" rows={3} value={reportDraft.pending} onChange={event => setReportDraft(current => ({ ...current, pending: event.target.value }))} /></label><label>Issues / notes<textarea name="issues" rows={3} value={reportDraft.issues} onChange={event => setReportDraft(current => ({ ...current, issues: event.target.value }))} /></label><button className="primary" type="submit" disabled={busy}><CheckCircle2 size={15} /> Submit daily report</button></form>
             <section className="ecommerce-report-saved" aria-label="Daily report status">
               <p>Report date today: {formatIndiaDate(indiaDateKey())}</p>
               {latestOwnReport ? <>
