@@ -328,6 +328,14 @@ main { min-width: 0; }.topbar { height: 72px; background: #fff; border-bottom: 1
 .reconciliation-import-progress{display:grid;gap:6px;margin-top:12px;color:#5369d8;font-size:12px}
 .reconciliation-import-progress progress{width:100%;height:8px;accent-color:#5369d8}
 .reconciliation-import-progress small{color:#8993a5;font-size:10px}
+.reconciliation-tax-invoice-panel{display:grid;gap:12px;margin:14px 0;padding:18px}
+.reconciliation-tax-invoice-panel .panel-heading{margin:0}
+.reconciliation-tax-invoice-panel .panel-heading p{margin-top:5px;color:#8993a5;font-size:10px;line-height:1.5}
+.reconciliation-tax-invoice-panel .ecommerce-table-wrap table{min-width:980px}
+.reconciliation-tax-invoice-summary{display:flex;flex-wrap:wrap;gap:8px 18px;color:#667085;font-size:11px}
+.reconciliation-tax-invoice-search{display:grid;max-width:380px;gap:5px;color:#667085;font-size:10px}
+.reconciliation-tax-invoice-search input{height:34px;padding:0 9px;border:1px solid #e2e7ef;border-radius:6px;color:#344054}
+.reconciliation-tax-invoice-count{margin:8px 0;color:#8993a5;font-size:10px}
 .reconciliation-controls{display:flex;align-items:flex-end;gap:8px}
 .reconciliation-controls label{display:grid;gap:4px;color:#8993a5;font-size:9px}
 .reconciliation-controls input{height:34px;padding:0 8px;border:1px solid #e2e7ef;border-radius:6px;color:#344054}

@@ -33,6 +33,18 @@ type Props = {
 }
 
 type ERPExpense = { date: string; amount: number }
+type MarketplaceTaxInvoice = {
+  documentType: string
+  invoiceNo: string
+  orderId: string
+  invoiceDate: string
+  hsn: string
+  description: string
+  fileName: string
+  fileId: string
+  linked: boolean
+  importedAt: string
+}
 
 const RECONCILIATION_PLATFORMS = ['AMAZON', 'FLIPKART', 'MEESHO', 'SHOPIFY', 'MYNTRA']
 
@@ -372,6 +384,9 @@ function parseMeeshoWorkbook(workbook: XLSX.WorkBook) {
 }
 
 function parseWorkbook(workbook: XLSX.WorkBook, defaultPlatform: string, defaultType: 'ORDER' | 'SETTLEMENT') {
+  if (workbook.SheetNames.some(name => normalizeHeader(name) === 'invoiceinfo')) {
+    throw new Error('This is a Meesho TAX_INVOICE workbook. Use the separate Meesho tax invoice uploader; invoices are not ORDER or SETTLEMENT rows.')
+  }
   const sheetName = workbook.SheetNames.find(name => {
     const lower = name.toLowerCase()
     return lower === 'orders' || lower.includes('order') || lower.includes('payment')
@@ -451,6 +466,18 @@ async function requestReconciliationData() {
   return { records: result.records as MarketplaceRecord[], erpExpenses: result.erpExpenses as ERPExpense[] }
 }
 
+async function requestMarketplaceTaxInvoices() {
+  const response = await fetch('/api/marketplace-reconciliation', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ action: 'listTaxInvoices' }),
+  })
+  const result = await response.json()
+  if (!response.ok) throw new Error(result.error || 'Could not load Meesho tax invoices.')
+  if (!Array.isArray(result.invoices)) throw new Error('The tax invoice service returned invalid data.')
+  return result.invoices as MarketplaceTaxInvoice[]
+}
+
 function extractZip(bytes: Uint8Array) {
   return new Promise<Record<string, Uint8Array>>((resolve, reject) => {
     unzip(bytes, (error, files) => {
@@ -463,6 +490,80 @@ function extractZip(bytes: Uint8Array) {
   })
 }
 
+function bytesToBase64(bytes: Uint8Array) {
+  let binary = ''
+  const chunkSize = 0x8000
+  for (let offset = 0; offset < bytes.length; offset += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(offset, offset + chunkSize))
+  }
+  return window.btoa(binary)
+}
+
+function parseMeeshoTaxInvoiceArchive(archive: Record<string, Uint8Array>) {
+  const workbooks = Object.entries(archive).filter(([name]) => /\.xlsx?$/i.test(name))
+  const manifestEntry = workbooks.find(([name]) => /(^|[\\/])tax_invoice_details\.xlsx$/i.test(name))
+  const workbookEntry = manifestEntry || workbooks.find(([, bytes]) => {
+    const workbook = XLSX.read(bytes, { type: 'array' })
+    return workbook.SheetNames.some(name => normalizeHeader(name) === 'invoiceinfo')
+  })
+  if (!workbookEntry) {
+    throw new Error('This ZIP needs a Tax_invoice_details.xlsx workbook and its matching invoice PDFs.')
+  }
+  const workbook = XLSX.read(workbookEntry[1], { type: 'array', cellDates: true })
+  const sheetName = workbook.SheetNames.find(name => normalizeHeader(name) === 'invoiceinfo')
+  if (!sheetName) throw new Error('Tax_invoice_details.xlsx is missing the Invoice_Info worksheet.')
+  const rows = XLSX.utils.sheet_to_json<unknown[]>(workbook.Sheets[sheetName], {
+    header: 1,
+    defval: '',
+    blankrows: false,
+  })
+  const headers = rows[0]?.map(value => normalizeHeader(String(value ?? ''))) || []
+  const positions = {
+    type: headers.indexOf('type'),
+    date: headers.indexOf('orderdate'),
+    orderId: headers.indexOf('suborderno'),
+    description: headers.indexOf('productdescription'),
+    hsn: headers.indexOf('hsn'),
+    invoiceNo: headers.indexOf('invoiceno'),
+  }
+  if (Object.values(positions).some(position => position < 0)) {
+    throw new Error('Tax_invoice_details.xlsx is missing required invoice columns.')
+  }
+  const pdfs = new Map<string, Uint8Array>()
+  Object.entries(archive).forEach(([name, bytes]) => {
+    if (!/\.pdf$/i.test(name)) return
+    const invoiceNo = name.split(/[\\/]/).pop()?.replace(/\.pdf$/i, '').trim().toUpperCase()
+    if (!invoiceNo || pdfs.has(invoiceNo)) throw new Error(`The ZIP contains duplicate or invalid PDF names: ${name}`)
+    if (bytes.length < 5 || bytes.length > 20_000 ||
+        String.fromCharCode(...bytes.subarray(0, 5)) !== '%PDF-') {
+      throw new Error(`Invoice PDF ${name} is invalid or larger than 20 KB.`)
+    }
+    pdfs.set(invoiceNo, bytes)
+  })
+  const invoices = rows.slice(1).filter(row => row.some(value => String(value ?? '').trim())).map((row, index) => {
+    const documentType = String(row[positions.type] ?? '').trim().toUpperCase()
+    if (!['INVOICE', 'CREDIT NOTE', 'CREDIT_DISCOUNT'].includes(documentType)) {
+      throw new Error(`Invoice index row ${index + 2} has unsupported type "${documentType}".`)
+    }
+    const invoiceNo = String(row[positions.invoiceNo] ?? '').trim()
+    const orderId = String(row[positions.orderId] ?? '').trim()
+    const invoiceDate = normalizeDate(row[positions.date])
+    const description = String(row[positions.description] ?? '').trim()
+    const hsn = String(row[positions.hsn] ?? '').trim()
+    if (!invoiceNo || !orderId || !/^\d{4}-\d{2}-\d{2}$/.test(invoiceDate)) {
+      throw new Error(`Invoice index row ${index + 2} is missing its invoice number, suborder number, or date.`)
+    }
+    if (description.length > 500) throw new Error(`Invoice ${invoiceNo} description is longer than 500 characters.`)
+    const pdf = pdfs.get(invoiceNo.toUpperCase())
+    if (!pdf) throw new Error(`The ZIP is missing ${invoiceNo}.pdf.`)
+    pdfs.delete(invoiceNo.toUpperCase())
+    return { documentType, invoiceNo, orderId, invoiceDate, hsn, description, pdf }
+  })
+  if (pdfs.size) throw new Error(`The ZIP contains ${pdfs.size} PDF invoice(s) not listed in Tax_invoice_details.xlsx.`)
+  if (!invoices.length) throw new Error('Tax_invoice_details.xlsx contains no invoice rows.')
+  return invoices
+}
+
 function waitForBrowserPaint() {
   return new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
 }
@@ -470,7 +571,17 @@ function waitForBrowserPaint() {
 export function MarketplaceReconciliationView({ user }: Props) {
   const isAdmin = user.role === 'Super Admin'
   const availablePlatforms = isAdmin ? RECONCILIATION_PLATFORMS : user.platforms || []
+  const canManageInvoices = isAdmin || (user.role === 'E-commerce Executive' && availablePlatforms.includes('MEESHO'))
   const [records, setRecords] = useState<MarketplaceRecord[]>([])
+  const [taxInvoices, setTaxInvoices] = useState<MarketplaceTaxInvoice[]>([])
+  const [taxInvoiceLoading, setTaxInvoiceLoading] = useState(canManageInvoices)
+  const [taxInvoiceSaving, setTaxInvoiceSaving] = useState(false)
+  const [taxInvoiceStatus, setTaxInvoiceStatus] = useState('')
+  const [taxInvoiceProgress, setTaxInvoiceProgress] = useState<{ completed: number; total: number } | null>(null)
+  const [taxInvoiceError, setTaxInvoiceError] = useState('')
+  const [taxInvoiceMessage, setTaxInvoiceMessage] = useState('')
+  const [taxInvoiceSearch, setTaxInvoiceSearch] = useState('')
+  const [taxInvoiceDownloading, setTaxInvoiceDownloading] = useState('')
   const [erpExpenses, setErpExpenses] = useState<ERPExpense[]>([])
   const [selectedMonth, setSelectedMonth] = useState('')
   const [loading, setLoading] = useState(isAdmin)
@@ -482,6 +593,7 @@ export function MarketplaceReconciliationView({ user }: Props) {
   const [defaultPlatform, setDefaultPlatform] = useState(availablePlatforms[0] || '')
   const [defaultType, setDefaultType] = useState<'ORDER' | 'SETTLEMENT'>('ORDER')
   const fileRef = useRef<HTMLInputElement>(null)
+  const taxInvoiceFileRef = useRef<HTMLInputElement>(null)
 
   const refresh = useCallback(async () => {
     setLoading(true)
@@ -511,6 +623,19 @@ export function MarketplaceReconciliationView({ user }: Props) {
     })
     return () => { active = false }
   }, [user.role])
+
+  useEffect(() => {
+    if (!canManageInvoices) return
+    let active = true
+    void requestMarketplaceTaxInvoices().then(result => {
+      if (active) setTaxInvoices(result)
+    }).catch(loadError => {
+      if (active) setTaxInvoiceError(loadError instanceof Error ? loadError.message : 'Could not load Meesho tax invoices.')
+    }).finally(() => {
+      if (active) setTaxInvoiceLoading(false)
+    })
+    return () => { active = false }
+  }, [canManageInvoices])
 
   const periodRecords = useMemo(
     () => selectedMonth ? records.filter(record => record.transactionDate.slice(0, 7) === selectedMonth) : records,
@@ -606,6 +731,122 @@ export function MarketplaceReconciliationView({ user }: Props) {
     }
   }
 
+  const importTaxInvoiceFile = async (file?: File) => {
+    if (!file) return
+    setTaxInvoiceSaving(true)
+    setTaxInvoiceStatus('Reading Meesho tax invoices…')
+    setTaxInvoiceProgress(null)
+    setTaxInvoiceError('')
+    setTaxInvoiceMessage('')
+    let imported = 0
+    let duplicates = 0
+    let processed = 0
+    let total = 0
+    try {
+      if (!/\.zip$/i.test(file.name)) throw new Error('Choose the Meesho TAX_INVOICE ZIP file.')
+      if (file.size > 25 * 1024 * 1024) throw new Error('Choose a tax invoice ZIP smaller than 25 MB.')
+      setTaxInvoiceStatus('Extracting invoice archive…')
+      await waitForBrowserPaint()
+      const archive = await extractZip(new Uint8Array(await file.arrayBuffer()))
+      const invoices = parseMeeshoTaxInvoiceArchive(archive)
+      total = invoices.length
+      const batchSize = 50
+      for (let offset = 0; offset < invoices.length; offset += batchSize) {
+        const batch = invoices.slice(offset, offset + batchSize)
+        const end = offset + batch.length
+        setTaxInvoiceProgress({ completed: processed, total })
+        setTaxInvoiceStatus(`Uploading Meesho invoices ${offset + 1}–${end} of ${total}…`)
+        await waitForBrowserPaint()
+        const response = await fetch('/api/marketplace-reconciliation', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: 'importTaxInvoices',
+            invoices: batch.map(invoice => ({
+              documentType: invoice.documentType,
+              invoiceNo: invoice.invoiceNo,
+              orderId: invoice.orderId,
+              invoiceDate: invoice.invoiceDate,
+              hsn: invoice.hsn,
+              description: invoice.description,
+              base64: bytesToBase64(invoice.pdf),
+            })),
+          }),
+        })
+        const result = await response.json()
+        if (!response.ok) throw new Error(result.error || 'Meesho tax invoices could not be uploaded.')
+        if (!Array.isArray(result.invoices)) throw new Error('The upload completed without confirming saved invoices.')
+        imported += Number(result.imported || 0)
+        duplicates += Number(result.duplicates || 0)
+        processed = end
+        setTaxInvoiceProgress({ completed: processed, total })
+      }
+      const latest = await requestMarketplaceTaxInvoices()
+      setTaxInvoices(latest)
+      const linked = latest.filter(invoice => invoice.linked).length
+      setTaxInvoiceMessage(
+        `Upload complete: ${imported} new invoices saved; ${duplicates} duplicates skipped. ` +
+        `${linked} of ${latest.length} invoices are linked to existing Meesho orders.`,
+      )
+    } catch (uploadError) {
+      const detail = uploadError instanceof Error ? uploadError.message : 'Meesho tax invoices could not be uploaded.'
+      setTaxInvoiceError(processed
+        ? `${detail} Upload stopped after ${processed} of ${total} invoices. You can safely retry the ZIP; saved invoices will be skipped.`
+        : detail)
+      try {
+        setTaxInvoices(await requestMarketplaceTaxInvoices())
+      } catch (refreshError) {
+        const refreshDetail = refreshError instanceof Error ? refreshError.message : 'Could not refresh the invoice list.'
+        setTaxInvoiceError(current => `${current} ${refreshDetail}`)
+      }
+    } finally {
+      setTaxInvoiceSaving(false)
+      setTaxInvoiceStatus('')
+      if (taxInvoiceFileRef.current) taxInvoiceFileRef.current.value = ''
+    }
+  }
+
+  const downloadTaxInvoice = async (invoice: MarketplaceTaxInvoice) => {
+    setTaxInvoiceDownloading(invoice.invoiceNo)
+    setTaxInvoiceError('')
+    try {
+      const response = await fetch('/api/marketplace-reconciliation', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'downloadTaxInvoice', invoiceNo: invoice.invoiceNo }),
+      })
+      const result = await response.json()
+      if (!response.ok) throw new Error(result.error || 'Could not download this tax invoice.')
+      if (typeof result.base64 !== 'string' || typeof result.fileName !== 'string') {
+        throw new Error('The tax invoice service returned an invalid PDF.')
+      }
+      const binary = window.atob(result.base64)
+      const bytes = Uint8Array.from(binary, character => character.charCodeAt(0))
+      const url = URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' }))
+      const link = document.createElement('a')
+      link.href = url
+      link.download = result.fileName
+      link.click()
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+    } catch (downloadError) {
+      setTaxInvoiceError(downloadError instanceof Error ? downloadError.message : 'Could not download this tax invoice.')
+    } finally {
+      setTaxInvoiceDownloading('')
+    }
+  }
+
+  const filteredTaxInvoices = useMemo(() => {
+    const query = taxInvoiceSearch.trim().toLowerCase()
+    if (!query) return taxInvoices
+    return taxInvoices.filter(invoice =>
+      invoice.documentType.toLowerCase().includes(query) ||
+      invoice.invoiceNo.toLowerCase().includes(query) ||
+      invoice.orderId.toLowerCase().includes(query) ||
+      invoice.hsn.toLowerCase().includes(query) ||
+      invoice.description.toLowerCase().includes(query),
+    )
+  }, [taxInvoiceSearch, taxInvoices])
+
   const importPanel = (
     <section className="panel reconciliation-import-panel">
       <div className="reconciliation-import-actions">
@@ -614,7 +855,7 @@ export function MarketplaceReconciliationView({ user }: Props) {
       </div>
       <div className="reconciliation-import-notes">
         <p>Prepare <strong>ORDER</strong> rows with sales, fees, SKU, quantity, and total product cost. Add a separate <strong>SETTLEMENT</strong> row for each payout, including its expected amount and optional bank credit.</p>
-        <p>For Amazon, import the Orders export as Orders / transactions, then import the Payments/Settlement report as Settlements / bank credits. The payout import excludes its overlapping order lines to avoid double-counting sales. Meesho payment workbooks import both orders and payouts from the Order Payments tab in one upload; other tabs such as Ads Cost are not imported here. For other exports with different headers, map/copy the data into the template. Blank product cost or bank credit is flagged rather than guessed.</p>
+        <p>For Amazon, import the Orders export as Orders / transactions, then import the Payments/Settlement report as Settlements / bank credits. The payout import excludes its overlapping order lines to avoid double-counting sales. Meesho payment workbooks import both orders and payouts from the Order Payments tab in one upload; other tabs such as Ads Cost are not imported here. Use the separate Meesho tax invoice section for TAX_INVOICE ZIPs. For other exports with different headers, map/copy the data into the template. Blank product cost or bank credit is flagged rather than guessed.</p>
         <p>{isAdmin
           ? 'As Super Admin, you can import reports for any supported marketplace.'
           : `Your account can import only platforms assigned by the Super Admin: ${availablePlatforms.join(', ') || 'none assigned'}.`}</p>
@@ -633,10 +874,10 @@ export function MarketplaceReconciliationView({ user }: Props) {
         type="file"
         accept=".csv,.xlsx,.xls,.zip"
         aria-label="Choose marketplace report"
-        disabled={saving}
+        disabled={saving || taxInvoiceSaving}
         onChange={event => void importFile(event.target.files?.[0])}
       />
-      <button className="primary" type="button" disabled={saving || !defaultPlatform} onClick={() => fileRef.current?.click()}>
+      <button className="primary" type="button" disabled={saving || taxInvoiceSaving || !defaultPlatform} onClick={() => fileRef.current?.click()}>
         <Upload size={16} /> {saving ? 'Importing report…' : 'Choose report to import'}
       </button>
       {saving && <div className="reconciliation-import-progress" role="status" aria-live="polite">
@@ -651,12 +892,69 @@ export function MarketplaceReconciliationView({ user }: Props) {
     </section>
   )
 
+  const taxInvoicePanel = canManageInvoices ? (
+    <section className="panel reconciliation-tax-invoice-panel">
+      <div className="panel-heading">
+        <div>
+          <h2>Meesho tax invoices and credit notes</h2>
+          <p>Upload the Meesho TAX_INVOICE ZIP. Invoice and credit-note PDFs are stored privately and linked by suborder number; they do not change sales or payout totals.</p>
+        </div>
+      </div>
+      <input
+        ref={taxInvoiceFileRef}
+        className="reconciliation-file-input"
+        type="file"
+        accept=".zip"
+        aria-label="Choose Meesho tax invoice ZIP"
+        disabled={taxInvoiceSaving || saving}
+        onChange={event => void importTaxInvoiceFile(event.target.files?.[0])}
+      />
+      <button className="secondary" type="button" disabled={taxInvoiceSaving || saving} onClick={() => taxInvoiceFileRef.current?.click()}>
+        <Upload size={16} /> {taxInvoiceSaving ? 'Uploading invoices…' : 'Choose Meesho tax invoice ZIP'}
+      </button>
+      {taxInvoiceSaving && <div className="reconciliation-import-progress" role="status" aria-live="polite">
+        <span>{taxInvoiceStatus || 'Preparing tax invoices…'}</span>
+        {taxInvoiceProgress && <>
+          <progress aria-label="Meesho tax invoice upload progress" max={taxInvoiceProgress.total} value={taxInvoiceProgress.completed} />
+          <small>{taxInvoiceProgress.completed} of {taxInvoiceProgress.total} invoices uploaded</small>
+        </>}
+      </div>}
+      {taxInvoiceError && <p className="ecommerce-error" role="alert">{taxInvoiceError}</p>}
+      {taxInvoiceMessage && <p className="ecommerce-feedback" role="status">{taxInvoiceMessage}</p>}
+      {taxInvoiceLoading ? <div className="empty-state" role="status">Loading Meesho tax invoices…</div> : <>
+        <div className="reconciliation-tax-invoice-summary">
+          <span>{taxInvoices.length} invoices</span>
+          <span>{taxInvoices.filter(invoice => invoice.linked).length} linked to existing orders</span>
+          <span>{taxInvoices.filter(invoice => !invoice.linked).length} awaiting matching order data</span>
+        </div>
+        <label className="reconciliation-tax-invoice-search">Search invoice or suborder
+          <input value={taxInvoiceSearch} onChange={event => setTaxInvoiceSearch(event.target.value)} placeholder="Invoice number, suborder, HSN…" />
+        </label>
+        {filteredTaxInvoices.length === 0 ? <div className="empty-state">No Meesho tax invoices found.</div> :
+          <div className="ecommerce-table-wrap">
+            <table className="data-table">
+              <thead><tr><th>Type</th><th>Suborder number</th><th>Document number</th><th>Date</th><th>HSN</th><th>Product</th><th>Order match</th><th>PDF</th></tr></thead>
+              <tbody>{filteredTaxInvoices.slice(0, 50).map(invoice => <tr key={invoice.invoiceNo}>
+                <td>{invoice.documentType}</td><td>{invoice.orderId}</td><td>{invoice.invoiceNo}</td><td>{invoice.invoiceDate}</td><td>{invoice.hsn}</td>
+                <td>{invoice.description}</td><td>{invoice.linked ? 'Linked' : 'Order not imported'}</td>
+                <td><button className="secondary" type="button" disabled={taxInvoiceSaving || taxInvoiceDownloading === invoice.invoiceNo} onClick={() => void downloadTaxInvoice(invoice)}>
+                  <Download size={14} /> {taxInvoiceDownloading === invoice.invoiceNo ? 'Downloading…' : 'Download'}
+                </button></td>
+              </tr>)}</tbody>
+            </table>
+            {filteredTaxInvoices.length > 50 && <p className="reconciliation-tax-invoice-count">Showing first 50 of {filteredTaxInvoices.length} matches. Search to narrow the list.</p>}
+          </div>}
+      </>}
+    </section>
+  ) : null
+
   if (!isAdmin) {
     return <section className="marketplace-reconciliation">
       <div className="page-heading">
         <div><p>E-COMMERCE</p><h1>Marketplace Report Import</h1><span className="dashboard-description">Import normalized order and settlement data for your assigned marketplaces.</span></div>
       </div>
       {importPanel}
+      {taxInvoicePanel}
     </section>
   }
 
@@ -673,6 +971,7 @@ export function MarketplaceReconciliationView({ user }: Props) {
       <h2>Import marketplace reports</h2>
       {importPanel}
     </div>
+    {taxInvoicePanel}
     {error && <p className="ecommerce-error" role="alert">{error}</p>}
     {loading ? <div className="panel empty-state" role="status">Loading marketplace reports…</div> : <>
       <div className="reconciliation-metrics">

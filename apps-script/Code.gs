@@ -6,6 +6,8 @@
     ERP_SESSION_BOUND_ACTIONS.push('importMarketplaceReconciliation')
     ERP_SESSION_BOUND_ACTIONS.push('listMarketplaceReconciliation')
     ERP_AUDIT_ACTIONS.push('importMarketplaceReconciliation')
+    ERP_SESSION_BOUND_ACTIONS.push('importMarketplaceTaxInvoices', 'listMarketplaceTaxInvoices', 'downloadMarketplaceTaxInvoice')
+    ERP_AUDIT_ACTIONS.push('importMarketplaceTaxInvoices')
     ERP_DATA_SHEETS.push('IndiaMART_Listings')
     ERP_SESSION_BOUND_ACTIONS.push('saveIndiaMartListings')
     ERP_AUDIT_ACTIONS.push('saveIndiaMartListings')
@@ -313,7 +315,7 @@
             Logger.log('ERP action succeeded but its audit status remains Started: ' + String(auditError))
           }
         }
-        if (['getWorkbookData', 'getUsers', 'listAuditEvents', 'recordAuditEvent', 'listEcommerceLabels', 'downloadEcommerceLabel', 'uploadEcommerceLabel', 'startCameraClipUpload', 'uploadCameraClipChunk', 'listCameraClips', 'readCameraClipRange', 'cleanupExpiredCameraClips', 'listChatData', 'listChatMessages', 'listChatTyping', 'setChatTyping', 'sendChatMessage', 'readChatAttachment', 'listAssistantState', 'saveAssistantTurn', 'clearAssistantMemory', 'submitEcommerceReport', 'listEcommerceReports', 'listEcommerceTasks', 'submitGraphicDesignReport', 'listGraphicDesignReports', 'submitSalesReport', 'listSalesReports', 'getEcommerceTargets', 'setEcommerceTarget', 'listDailyTasks', 'downloadDailyTaskAttachment'].indexOf(request.action) < 0) {
+        if (['getWorkbookData', 'getUsers', 'listAuditEvents', 'recordAuditEvent', 'listEcommerceLabels', 'downloadEcommerceLabel', 'uploadEcommerceLabel', 'startCameraClipUpload', 'uploadCameraClipChunk', 'listCameraClips', 'readCameraClipRange', 'cleanupExpiredCameraClips', 'listChatData', 'listChatMessages', 'listChatTyping', 'sendChatMessage', 'readChatAttachment', 'listAssistantState', 'saveAssistantTurn', 'clearAssistantMemory', 'submitEcommerceReport', 'listEcommerceReports', 'listEcommerceTasks', 'submitGraphicDesignReport', 'listGraphicDesignReports', 'submitSalesReport', 'listSalesReports', 'getEcommerceTargets', 'listDailyTasks', 'downloadDailyTaskAttachment', 'listMarketplaceTaxInvoices', 'downloadMarketplaceTaxInvoice'].indexOf(request.action) < 0) {
           try {
             invalidateWorkbookCache_(spreadsheet)
           } catch (error) {
@@ -421,6 +423,12 @@
           return importMarketplaceReconciliation_(spreadsheet, payload)
         case 'listMarketplaceReconciliation':
           return listMarketplaceReconciliation_(spreadsheet, payload)
+        case 'importMarketplaceTaxInvoices':
+          return importMarketplaceTaxInvoices_(spreadsheet, payload)
+        case 'listMarketplaceTaxInvoices':
+          return listMarketplaceTaxInvoices_(spreadsheet, payload)
+        case 'downloadMarketplaceTaxInvoice':
+          return downloadMarketplaceTaxInvoice_(spreadsheet, payload)
         case 'listEcommerceTasks':
           return listEcommerceTasks_(spreadsheet, payload)
         case 'createEcommerceTask':
@@ -4349,6 +4357,226 @@
           return { Date: record.Date, Amount: record.Amount }
         }),
       }
+    }
+
+    function getMarketplaceTaxInvoiceFolder_(createIfMissing) {
+      const parent = getErpStorageCategoryFolder_('ecommerce', createIfMissing)
+      if (!parent) return null
+      const name = 'Mahalaxmi ERP Private Marketplace Tax Invoices'
+      const folders = parent.getFoldersByName(name)
+      if (folders.hasNext()) {
+        const folder = folders.next()
+        if (folders.hasNext()) throw apiError_(409, 'Multiple marketplace tax invoice folders were found.')
+        if (folder.getSharingAccess() !== DriveApp.Access.PRIVATE) {
+          throw apiError_(403, 'The marketplace tax invoice folder must be private.')
+        }
+        return folder
+      }
+      if (!createIfMissing) return null
+      const folder = parent.createFolder(name)
+      folder.setSharing(DriveApp.Access.PRIVATE, DriveApp.Permission.NONE)
+      return folder
+    }
+
+    function marketplaceTaxInvoiceHeaders_() {
+      return [
+        'Document Type', 'Invoice No', 'Platform', 'Order ID', 'Invoice Date', 'HSN', 'Product Description',
+        'File ID', 'File Name', 'Imported By', 'Imported At',
+      ]
+    }
+
+    function marketplaceTaxInvoiceRecord_(row, linked) {
+      return {
+        documentType: String(row['Document Type'] || ''),
+        invoiceNo: String(row['Invoice No'] || ''),
+        platform: String(row.Platform || ''),
+        orderId: String(row['Order ID'] || ''),
+        invoiceDate: String(row['Invoice Date'] || ''),
+        hsn: String(row.HSN || ''),
+        description: String(row['Product Description'] || ''),
+        fileId: String(row['File ID'] || ''),
+        fileName: String(row['File Name'] || ''),
+        importedAt: String(row['Imported At'] || ''),
+        linked: linked === true,
+      }
+    }
+
+    function marketplaceOrderIds_(spreadsheet) {
+      const orderIds = {}
+      readSheetRecords_(spreadsheet, 'Marketplace_Reconciliation').forEach(function (record) {
+        if (String(record.Platform || '').trim().toUpperCase() === 'MEESHO' &&
+            String(record['Record Type'] || '').trim().toUpperCase() === 'ORDER') {
+          const orderId = String(record['Order ID'] || '').trim().toUpperCase()
+          if (orderId) orderIds[orderId] = true
+        }
+      })
+      return orderIds
+    }
+
+    function importMarketplaceTaxInvoices_(spreadsheet, payload) {
+      if (['E-commerce Executive', 'Super Admin'].indexOf(String(payload.sessionUserRole || '')) < 0) {
+        throw apiError_(403, 'Only an E-commerce Executive or the Super Admin can import marketplace tax invoices.')
+      }
+      const platform = assertEcommercePlatformAccess_(payload, payload.platform, spreadsheet)
+      if (platform !== 'MEESHO') throw apiError_(400, 'This tax invoice archive is supported for Meesho only.')
+      if (!Array.isArray(payload.invoices) || payload.invoices.length < 1 || payload.invoices.length > 50) {
+        throw apiError_(400, 'Import between 1 and 50 tax invoices per batch.')
+      }
+
+      return withWriteLock_(function () {
+        const target = ensureStockSheet_(spreadsheet, 'Marketplace_Tax_Invoices', marketplaceTaxInvoiceHeaders_())
+        const existing = readSheetRecords_(spreadsheet, 'Marketplace_Tax_Invoices')
+        const knownInvoices = {}
+        existing.forEach(function (record) {
+          const invoiceNo = String(record['Invoice No'] || '').trim().toUpperCase()
+          if (invoiceNo) knownInvoices[invoiceNo] = String(record['Order ID'] || '').trim()
+        })
+        const orderIds = marketplaceOrderIds_(spreadsheet)
+        const folder = getMarketplaceTaxInvoiceFolder_(true)
+        const rowsToAppend = []
+        const importedInvoices = []
+        const createdFiles = []
+        let duplicates = 0
+
+        try {
+          payload.invoices.forEach(function (source, index) {
+            if (!source || typeof source !== 'object' || Array.isArray(source)) {
+              throw apiError_(400, 'Marketplace tax invoice ' + (index + 1) + ' is invalid.')
+            }
+            const documentType = String(source.documentType || '').trim()
+            const invoiceNo = String(source.invoiceNo || '').trim()
+            const orderId = String(source.orderId || '').trim()
+            const invoiceDate = String(source.invoiceDate || '').trim()
+            const hsn = String(source.hsn || '').trim()
+            const description = String(source.description || '').trim()
+            const base64 = String(source.base64 || '')
+            if (['INVOICE', 'CREDIT NOTE', 'CREDIT_DISCOUNT'].indexOf(documentType) < 0 ||
+                !invoiceNo || invoiceNo.length > 120 || !orderId || orderId.length > 200 ||
+                !/^\d{4}-\d{2}-\d{2}$/.test(invoiceDate) || hsn.length > 30 ||
+                description.length > 500 || !/^[A-Za-z0-9+/]+={0,2}$/.test(base64) ||
+                base64.length > 30000) {
+              throw apiError_(400, 'Marketplace tax invoice ' + (index + 1) + ' has invalid details.')
+            }
+            const invoiceKey = invoiceNo.toUpperCase()
+            if (Object.prototype.hasOwnProperty.call(knownInvoices, invoiceKey)) {
+              if (knownInvoices[invoiceKey] !== orderId) {
+                throw apiError_(409, 'Invoice ' + invoiceNo + ' is already linked to a different order.')
+              }
+              duplicates += 1
+              return
+            }
+            const bytes = Utilities.base64Decode(base64)
+            if (!bytes.length || bytes.length > 20000 ||
+                Utilities.base64Encode(bytes) !== base64 ||
+                bytes[0] !== 37 || bytes[1] !== 80 || bytes[2] !== 68 || bytes[3] !== 70 || bytes[4] !== 45) {
+              throw apiError_(400, 'Marketplace tax invoice ' + invoiceNo + ' is not a valid PDF of 20 KB or less.')
+            }
+            const fileName = invoiceNo.replace(/[\\/:*?"<>|]/g, '_') + '.pdf'
+            const file = folder.createFile(Utilities.newBlob(bytes, 'application/pdf', fileName))
+            createdFiles.push(file)
+            const importedAt = new Date().toISOString()
+            const row = {
+              'Document Type': documentType,
+              'Invoice No': invoiceNo,
+              Platform: platform,
+              'Order ID': orderId,
+              'Invoice Date': invoiceDate,
+              HSN: hsn,
+              'Product Description': description,
+              'File ID': file.getId(),
+              'File Name': fileName,
+              'Imported By': String(payload.createdBy || ''),
+              'Imported At': importedAt,
+            }
+            try {
+              file.setSharing(DriveApp.Access.PRIVATE, DriveApp.Permission.NONE)
+              file.setDescription(JSON.stringify({
+                kind: 'mahalaxmi-erp-marketplace-tax-invoice',
+                platform: platform,
+                documentType: documentType,
+                invoiceNo: invoiceNo,
+                orderId: orderId,
+              }))
+            } catch (error) {
+              file.setTrashed(true)
+              throw error
+            }
+            rowsToAppend.push(target.headers.map(function (header) {
+              return safeCellValue_(row[header] === undefined ? '' : row[header])
+            }))
+            importedInvoices.push(marketplaceTaxInvoiceRecord_(row, !!orderIds[orderId.toUpperCase()]))
+            knownInvoices[invoiceKey] = orderId
+          })
+          if (rowsToAppend.length) {
+            target.sheet.getRange(target.sheet.getLastRow() + 1, 1, rowsToAppend.length, target.headers.length).setValues(rowsToAppend)
+            invalidateSheetCache_(spreadsheet, 'Marketplace_Tax_Invoices')
+          }
+        } catch (error) {
+          createdFiles.forEach(function (file) {
+            try {
+              file.setTrashed(true)
+            } catch (cleanupError) {
+              Logger.log('Could not roll back marketplace tax invoice file: ' + String(cleanupError))
+            }
+          })
+          throw error
+        }
+        return { imported: importedInvoices.length, duplicates: duplicates, invoices: importedInvoices }
+      })
+    }
+
+    function listMarketplaceTaxInvoices_(spreadsheet, payload) {
+      if (['E-commerce Executive', 'Super Admin'].indexOf(String(payload.sessionUserRole || '')) < 0) {
+        throw apiError_(403, 'This account cannot view marketplace tax invoices.')
+      }
+      const platform = assertEcommercePlatformAccess_(payload, payload.platform, spreadsheet)
+      if (platform !== 'MEESHO') throw apiError_(400, 'Choose Meesho to view these tax invoices.')
+      const orderIds = marketplaceOrderIds_(spreadsheet)
+      const invoices = readCachedSheetRecords_(spreadsheet, 'Marketplace_Tax_Invoices').map(function (row) {
+        const invoice = marketplaceTaxInvoiceRecord_(row, !!orderIds[String(row['Order ID'] || '').trim().toUpperCase()])
+        if (invoice.platform !== platform || !invoice.invoiceNo || !invoice.orderId || !invoice.fileId) {
+          throw apiError_(500, 'A stored marketplace tax invoice has invalid details.')
+        }
+        return invoice
+      })
+      invoices.sort(function (a, b) {
+        return String(b.invoiceDate).localeCompare(String(a.invoiceDate)) ||
+          String(a.orderId).localeCompare(String(b.orderId))
+      })
+      return { invoices: invoices }
+    }
+
+    function downloadMarketplaceTaxInvoice_(spreadsheet, payload) {
+      if (['E-commerce Executive', 'Super Admin'].indexOf(String(payload.sessionUserRole || '')) < 0) {
+        throw apiError_(403, 'This account cannot download marketplace tax invoices.')
+      }
+      const platform = assertEcommercePlatformAccess_(payload, payload.platform, spreadsheet)
+      if (platform !== 'MEESHO') throw apiError_(400, 'Choose Meesho to download this tax invoice.')
+      const invoiceNo = String(payload.invoiceNo || '').trim()
+      if (!invoiceNo || invoiceNo.length > 120) throw apiError_(400, 'A valid invoice number is required.')
+      const records = readSheetRecords_(spreadsheet, 'Marketplace_Tax_Invoices')
+      const record = records.find(function (row) {
+        return String(row['Invoice No'] || '').trim().toUpperCase() === invoiceNo.toUpperCase() &&
+          String(row.Platform || '').trim().toUpperCase() === platform
+      })
+      if (!record) throw apiError_(404, 'Marketplace tax invoice was not found.')
+      const folder = getMarketplaceTaxInvoiceFolder_(false)
+      if (!folder) throw apiError_(404, 'Marketplace tax invoice was not found.')
+      const files = folder.getFiles()
+      while (files.hasNext()) {
+        const file = files.next()
+        if (file.getId() !== String(record['File ID'] || '')) continue
+        const metadata = JSON.parse(file.getDescription() || '{}')
+        if (metadata.kind !== 'mahalaxmi-erp-marketplace-tax-invoice' ||
+            metadata.platform !== platform || metadata.invoiceNo !== invoiceNo) {
+          throw apiError_(403, 'The requested file is not a stored marketplace tax invoice.')
+        }
+        return {
+          fileName: String(record['File Name'] || ''),
+          base64: Utilities.base64Encode(file.getBlob().getBytes()),
+        }
+      }
+      throw apiError_(404, 'Marketplace tax invoice was not found.')
     }
 
     function listEcommerceTasks_(spreadsheet, payload) {

@@ -4,13 +4,17 @@ import { getSessionUser } from './_lib/session.js'
 import {
   ECOMMERCE_PLATFORMS,
   importWorkbookMarketplaceRows,
+  importWorkbookMarketplaceTaxInvoices,
+  downloadWorkbookMarketplaceTaxInvoice,
   listUsers,
   listWorkbookMarketplaceRows,
+  listWorkbookMarketplaceTaxInvoices,
   type EcommercePlatform,
+  type MarketplaceTaxInvoice,
   type PublicUser,
 } from './_lib/workbook.js'
 
-function text(value: unknown, label: string, required = false) {
+function text(value: unknown, label: string, required = false, maxLength = 200) {
   if (value === undefined || value === null) {
     if (required) throw new ApiError(400, `${label} is required.`)
     return ''
@@ -20,12 +24,78 @@ function text(value: unknown, label: string, required = false) {
   }
   const result = String(value).trim()
   if (required && !result) throw new ApiError(400, `${label} is required.`)
-  if (result.length > 200) throw new ApiError(400, `${label} must be 200 characters or fewer.`)
+  if (result.length > maxLength) throw new ApiError(400, `${label} must be ${maxLength} characters or fewer.`)
   for (let index = 0; index < result.length; index += 1) {
     const code = result.charCodeAt(index)
     if (code < 32 || code === 127) throw new ApiError(400, `${label} contains unsupported control characters.`)
   }
   return result
+}
+
+function requireMeeshoInvoiceAccess(user: PublicUser) {
+  if (user.role !== 'Super Admin' && user.role !== 'E-commerce Executive') {
+    throw new ApiError(403, 'Only an E-commerce Executive or the Super Admin can manage marketplace tax invoices.')
+  }
+  if (user.role === 'E-commerce Executive' && !user.platforms.includes('MEESHO')) {
+    throw new ApiError(403, 'MEESHO is not assigned to your account.')
+  }
+}
+
+function marketplaceTaxInvoice(row: Record<string, unknown>): MarketplaceTaxInvoice {
+  const documentType = text(row.documentType, 'Stored tax document type', true)
+  if (!['INVOICE', 'CREDIT NOTE', 'CREDIT_DISCOUNT'].includes(documentType)) {
+    throw new ApiError(503, 'Stored marketplace tax invoice has an unsupported document type.')
+  }
+  const invoiceNo = text(row.invoiceNo, 'Stored invoice number', true)
+  const orderId = text(row.orderId, 'Stored invoice order ID', true)
+  const invoiceDate = text(row.invoiceDate, 'Stored invoice date', true)
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(invoiceDate)) {
+    throw new ApiError(503, 'Stored marketplace tax invoice has an invalid date.')
+  }
+  return {
+    documentType,
+    invoiceNo,
+    orderId,
+    invoiceDate,
+    hsn: text(row.hsn, 'Stored invoice HSN'),
+    description: text(row.description, 'Stored invoice description', false, 500),
+    fileName: text(row.fileName, 'Stored invoice file name', true),
+    fileId: text(row.fileId, 'Stored invoice file ID', true),
+    linked: row.linked === true,
+    importedAt: text(row.importedAt, 'Stored invoice import date'),
+  }
+}
+
+function normalizeTaxInvoice(value: unknown, index: number) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    throw new ApiError(400, `Invoice ${index + 1} is invalid.`)
+  }
+  const source = value as Record<string, unknown>
+  const documentType = text(source.documentType, `Invoice ${index + 1} type`, true)
+  if (!['INVOICE', 'CREDIT NOTE', 'CREDIT_DISCOUNT'].includes(documentType)) {
+    throw new ApiError(400, `Invoice ${index + 1} has an unsupported document type.`)
+  }
+  const invoiceNo = text(source.invoiceNo, `Invoice ${index + 1} number`, true)
+  const orderId = text(source.orderId, `Invoice ${index + 1} order ID`, true)
+  const invoiceDate = text(source.invoiceDate, `Invoice ${index + 1} date`, true)
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(invoiceDate) ||
+      Number.isNaN(Date.parse(`${invoiceDate}T00:00:00Z`)) ||
+      new Date(`${invoiceDate}T00:00:00Z`).toISOString().slice(0, 10) !== invoiceDate) {
+    throw new ApiError(400, `Invoice ${index + 1} date must use YYYY-MM-DD.`)
+  }
+  const hsn = text(source.hsn, `Invoice ${index + 1} HSN`)
+  const description = text(source.description, `Invoice ${index + 1} description`, false, 500)
+  const base64 = text(source.base64, `Invoice ${index + 1} PDF`, true, 30_000)
+  if (!/^[A-Za-z0-9+/]+={0,2}$/.test(base64)) {
+    throw new ApiError(400, `Invoice ${index + 1} PDF is not valid base64.`)
+  }
+  const bytes = Buffer.from(base64, 'base64')
+  if (!bytes.length || bytes.length > 20_000 ||
+      bytes.toString('base64') !== base64 ||
+      bytes.subarray(0, 5).toString('ascii') !== '%PDF-') {
+    throw new ApiError(400, `Invoice ${index + 1} must contain a valid PDF of 20 KB or less.`)
+  }
+  return { documentType, invoiceNo, orderId, invoiceDate, hsn, description, base64 }
 }
 
 function amount(value: unknown, label: string, optional = false) {
@@ -204,10 +274,52 @@ export default async function handler(request: ApiRequest, response: ApiResponse
       return
     }
 
+    const body = await readJsonBody(request)
+    if (body.action === 'listTaxInvoices') {
+      requireMeeshoInvoiceAccess(user)
+      const result = await listWorkbookMarketplaceTaxInvoices(user)
+      if (!Array.isArray(result.invoices)) {
+        throw new ApiError(503, 'Apps Script returned invalid marketplace tax invoice data.')
+      }
+      sendJson(response, 200, { invoices: result.invoices.map(marketplaceTaxInvoice) })
+      return
+    }
+    if (body.action === 'downloadTaxInvoice') {
+      requireMeeshoInvoiceAccess(user)
+      const invoiceNo = text(body.invoiceNo, 'Invoice number', true)
+      const result = await downloadWorkbookMarketplaceTaxInvoice({ ...user, invoiceNo })
+      if (!result.fileName || !result.base64) {
+        throw new ApiError(503, 'Apps Script returned an invalid marketplace tax invoice PDF.')
+      }
+      sendJson(response, 200, result)
+      return
+    }
+    if (body.action === 'importTaxInvoices') {
+      requireMeeshoInvoiceAccess(user)
+      if (!Array.isArray(body.invoices) || body.invoices.length === 0 || body.invoices.length > 50) {
+        throw new ApiError(400, 'Import between 1 and 50 tax invoices per batch.')
+      }
+      const invoices = body.invoices.map(normalizeTaxInvoice)
+      const invoiceNos = invoices.map(invoice => invoice.invoiceNo.toUpperCase())
+      if (new Set(invoiceNos).size !== invoiceNos.length) {
+        throw new ApiError(400, 'A tax invoice batch cannot contain duplicate invoice numbers.')
+      }
+      const result = await importWorkbookMarketplaceTaxInvoices({ ...user, invoices })
+      if (!Array.isArray(result.invoices)) {
+        throw new ApiError(503, 'Apps Script returned no saved marketplace tax invoices.')
+      }
+      sendJson(response, 200, {
+        ...result,
+        invoices: result.invoices.map(marketplaceTaxInvoice),
+      })
+      return
+    }
+    if (body.action !== undefined && body.action !== 'importRows') {
+      throw new ApiError(400, 'Choose a valid marketplace reconciliation operation.')
+    }
     if (user.role !== 'E-commerce Executive' && user.role !== 'Super Admin') {
       throw new ApiError(403, 'Only an E-commerce Executive or the Super Admin can import marketplace reports.')
     }
-    const body = await readJsonBody(request)
     if (!Array.isArray(body.rows) || body.rows.length === 0 || body.rows.length > 500) {
       throw new ApiError(400, 'Import between 1 and 500 report rows per batch.')
     }

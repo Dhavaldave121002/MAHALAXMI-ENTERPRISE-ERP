@@ -499,6 +499,49 @@ export async function listWorkbookMarketplaceRows(user: SessionBoundInput) {
   )
 }
 
+export type MarketplaceTaxInvoice = {
+  documentType: string
+  invoiceNo: string
+  orderId: string
+  invoiceDate: string
+  hsn: string
+  description: string
+  fileName: string
+  fileId: string
+  linked: boolean
+  importedAt: string
+}
+
+export async function importWorkbookMarketplaceTaxInvoices(input: SessionBoundInput & {
+  invoices: Record<string, unknown>[]
+}) {
+  return callAppsScript<{
+    imported: number
+    duplicates: number
+    invoices: MarketplaceTaxInvoice[]
+  }>('importMarketplaceTaxInvoices', {
+    platform: 'MEESHO',
+    invoices: input.invoices,
+    ...sessionBoundPayload(input),
+  })
+}
+
+export async function listWorkbookMarketplaceTaxInvoices(user: SessionBoundInput) {
+  return callAppsScript<{ invoices: MarketplaceTaxInvoice[] }>(
+    'listMarketplaceTaxInvoices',
+    { platform: 'MEESHO', ...sessionBoundPayload(user) },
+  )
+}
+
+export async function downloadWorkbookMarketplaceTaxInvoice(user: SessionBoundInput & {
+  invoiceNo: string
+}) {
+  return callAppsScript<{ fileName: string; base64: string }>(
+    'downloadMarketplaceTaxInvoice',
+    { platform: 'MEESHO', invoiceNo: user.invoiceNo, ...sessionBoundPayload(user) },
+  )
+}
+
 export async function listWorkbookEcommerceTasks(user: SessionBoundInput) {
   return callAppsScript<{ tasks: Record<string, unknown>[] }>('listEcommerceTasks', sessionBoundPayload(user))
 }
