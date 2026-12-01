@@ -590,12 +590,30 @@ export const ScreenRecordingControl = forwardRef<ScreenRecordingControlHandle, {
             ? `${webcamActive ? 'Video only, no audio. Webcam appears as a picture-in-picture overlay in private clips and is not streamed live.' : 'Video only, no audio. Screen is recording without webcam. Webcam is not streamed live.'} Clips are deleted after 24 hours. Signed in as ${user.name}.`
             : 'Recording is never automatic. Approve screen sharing and camera access to start; the webcam appears only as a picture-in-picture overlay in saved clips. Stop anytime. No audio, keystrokes, or browser history.'}
         </p>
-        {reminder && status !== 'recording' && <p className="screen-recording-reminder" role="status" aria-live="polite">
-          <Video size={14} />
-          {reminder === 'sign-in'
-            ? 'Reminder: start today’s screen recording if your shift is active. Click Start and approve the browser prompts; recording will not start automatically.'
-            : 'Recording stopped. Restart it if your shift is still active; browser approval is required again.'}
-        </p>}
+        {reminder && status !== 'recording' && status !== 'requesting' && status !== 'stopping' && (
+          user.role === 'Production Supervisor'
+            ? <p className="screen-recording-reminder" role="status" aria-live="polite">
+              <Video size={14} />
+              {reminder === 'sign-in'
+                ? 'Reminder: start today’s screen recording if your shift is active. Click Start and approve the browser prompts; recording will not start automatically.'
+                : 'Recording stopped. Restart it if your shift is still active; browser approval is required again.'}
+            </p>
+            : <div className="screen-recording-reminder-backdrop">
+              <section className="screen-recording-reminder-dialog" role="alertdialog" aria-modal="true" aria-labelledby="screen-recording-reminder-title">
+                <div className="screen-recording-reminder-heading"><AlertTriangle size={20} /><h2 id="screen-recording-reminder-title">Screen recording is off</h2></div>
+                <p>{reminder === 'sign-in'
+                  ? 'If your shift is active, start screen recording now. The browser will ask you to choose a screen and approve camera access.'
+                  : 'Screen recording stopped. If your shift is active, start it again and approve the browser prompts.'}</p>
+                <p className="screen-recording-reminder-note">Recording never starts automatically. Dismiss this alert if you are not recording now.</p>
+                <div className="screen-recording-reminder-dialog-actions">
+                  <button className="secondary" type="button" onClick={() => setReminder(null)}>Dismiss</button>
+                  <button className="screen-recording-start" type="button" onClick={() => { void startRecording() }}>
+                    <Video size={15} /> Start screen + webcam
+                  </button>
+                </div>
+              </section>
+            </div>
+        )}
         {error && <p className="screen-recording-error" role="alert">{error}</p>}
         <div className="screen-recording-actions">
           {status === 'recording'
