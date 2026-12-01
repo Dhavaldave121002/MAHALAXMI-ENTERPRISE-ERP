@@ -86,11 +86,24 @@ const READ_ONLY_APPS_SCRIPT_ACTIONS = new Set([
 let workbookDataCache: { data: WorkbookData; expiresAt: number } | null = null
 let workbookDataRequest: Promise<WorkbookData> | null = null
 let workbookDataGeneration = 0
+const USER_LIST_CACHE_MS = 30_000
+const USER_LIST_MUTATION_ACTIONS = new Set([
+  'appendUser', 'createInitialAdmin', 'resetErpData', 'setUserActive', 'setUserManager', 'setUserPassword',
+])
+let userListCache: { users: WorkbookUser[]; expiresAt: number } | null = null
+let userListRequest: Promise<WorkbookUser[]> | null = null
+let userListGeneration = 0
 
 function invalidateWorkbookDataCache() {
   workbookDataGeneration += 1
   workbookDataCache = null
   workbookDataRequest = null
+}
+
+function invalidateUserListCache() {
+  userListGeneration += 1
+  userListCache = null
+  userListRequest = null
 }
 
 function getAppsScriptConfiguration() {
@@ -193,6 +206,7 @@ async function callAppsScript<T>(
     }
     if (!('data' in result)) throw new ApiError(503, 'Google Apps Script response is missing its data.')
     if (!READ_ONLY_APPS_SCRIPT_ACTIONS.has(action)) invalidateWorkbookDataCache()
+    if (USER_LIST_MUTATION_ACTIONS.has(action)) invalidateUserListCache()
     return result.data as T
   } finally {
     if (timeout) clearTimeout(timeout)
@@ -258,14 +272,29 @@ function parsePlatforms(value: unknown): EcommercePlatform[] {
 }
 
 export async function listUsers() {
-  const result = await callAppsScript<{ users: Record<string, unknown>[] }>(
+  if (userListCache && userListCache.expiresAt > Date.now()) return userListCache.users
+  if (userListRequest) return userListRequest
+
+  const generation = userListGeneration
+  const request = callAppsScript<{ users: Record<string, unknown>[] }>(
     'getUsers',
     {},
     12_000,
     'Account verification timed out. Check the connection and retry.',
-  )
-  if (!result || !Array.isArray(result.users)) throw new ApiError(503, 'Apps Script returned an invalid user list.')
-  return readUsers(result.users)
+  ).then(result => {
+    if (!result || !Array.isArray(result.users)) throw new ApiError(503, 'Apps Script returned an invalid user list.')
+    const users = readUsers(result.users)
+    if (generation === userListGeneration) {
+      userListCache = { users, expiresAt: Date.now() + USER_LIST_CACHE_MS }
+    }
+    return users
+  })
+  userListRequest = request
+  try {
+    return await request
+  } finally {
+    if (userListRequest === request) userListRequest = null
+  }
 }
 
 function toSheetUser(user: WorkbookUser) {

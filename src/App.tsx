@@ -719,6 +719,7 @@ export default function App() {
   const [zeroStockInitializationBusy, setZeroStockInitializationBusy] = useState(false)
   const workbookRefreshInFlight = useRef<Promise<void> | null>(null)
   const workbookLastRefreshAt = useRef(0)
+  const workbookRefreshAttemptAt = useRef(0)
   const lastAuditedModule = useRef('')
   const [workbookMeta, setWorkbookMeta] = useState({ loaded: false, name: 'Mahalaxmi-Enterprise-Master.xlsx', sheetCount: 0 })
 
@@ -862,7 +863,9 @@ export default function App() {
     }
     const refresh = () => {
       if (document.visibilityState !== 'visible') return
-      if (Date.now() - workbookLastRefreshAt.current < 30_000) return
+      const lastRefreshOrAttempt = Math.max(workbookLastRefreshAt.current, workbookRefreshAttemptAt.current)
+      if (Date.now() - lastRefreshOrAttempt < 30_000) return
+      workbookRefreshAttemptAt.current = Date.now()
       void refreshWorkbook()
         .catch(error => {
           if (!active) return

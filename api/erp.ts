@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import type { ApiRequest, ApiResponse } from './_lib/http.js'
 import { ApiError, handleApiError, readJsonBody, sendJson } from './_lib/http.js'
 import auditHandler from './_lib/auditHandler.js'
-import { getSessionClaims, getSessionUser, refreshSessionCookie, requireAdmin, requireProductionSupervisor, requireSupervisorOrAdmin } from './_lib/session.js'
+import { getSessionClaims, getSessionUser, getSignedSessionUser, refreshSessionCookie, requireAdmin, requireProductionSupervisor, requireSupervisorOrAdmin } from './_lib/session.js'
 import {
   addWorkbookMarketplaceListing,
   addWorkbookRawMaterial,
@@ -1710,18 +1710,21 @@ export default async function handler(request: ApiRequest, response: ApiResponse
   }
   try {
     if (request.method === 'GET') {
-      const sessionUser = await getSessionUser(request)
-      if (sessionUser.role === 'E-commerce Executive' || sessionUser.role === 'E-commerce Manager') {
-        const emptyWorkbook: WorkbookData = {
-          name: 'Mahalaxmi-Enterprise-Master.xlsx',
-          sheetCount: 0,
-          sheetNames: [],
-          sheets: {},
-          capabilities: { sessionBoundWrites: true },
+      const signedUser = getSignedSessionUser(request)
+      if (signedUser?.role === 'E-commerce Executive' || signedUser?.role === 'E-commerce Manager') {
+        const sessionUser = await getSessionUser(request)
+        if (sessionUser.role === 'E-commerce Executive' || sessionUser.role === 'E-commerce Manager') {
+          const emptyWorkbook: WorkbookData = {
+            name: 'Mahalaxmi-Enterprise-Master.xlsx',
+            sheetCount: 0,
+            sheetNames: [],
+            sheets: {},
+            capabilities: { sessionBoundWrites: true },
+          }
+          refreshSessionCookie(response, request, sessionUser, true)
+          sendJson(response, 200, { ...getSnapshot(emptyWorkbook, sessionUser), user: sessionUser })
+          return
         }
-        refreshSessionCookie(response, request, sessionUser, true)
-        sendJson(response, 200, { ...getSnapshot(emptyWorkbook, sessionUser), user: sessionUser })
-        return
       }
       const data = await getWorkbookData()
       const users = readUsers(data.sheets.Users || [])
