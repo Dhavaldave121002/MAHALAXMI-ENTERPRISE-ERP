@@ -1,3 +1,5 @@
+import { ASSISTANT_FAQ_TRANSLATIONS, detectAssistantFaqLanguage } from './assistantFaqTranslations.js'
+
 export type AssistantFaq = {
   question: string
   answer: string
@@ -47,6 +49,12 @@ const FAQ_TERM_ALIASES: Record<string, string> = {
   'दिख': 'show',
   'दिखता': 'show',
   'दिखती': 'show',
+  'दिखाओ': 'show',
+  'दिखाइए': 'show',
+  'दिखाइये': 'show',
+  'बताओ': 'show',
+  'बताइए': 'show',
+  'बताइये': 'show',
   'रिपोर्ट': 'report',
   'स्टॉक': 'stock',
   'माल': 'stock',
@@ -63,6 +71,110 @@ const FAQ_TERM_ALIASES: Record<string, string> = {
   'एक्सेल': 'excel',
   'वापसी': 'return',
   'नुकसान': 'damage',
+  'मेरा': 'my',
+  'मेरी': 'my',
+  'मेरे': 'my',
+  'कितना': 'much',
+  'कितनी': 'much',
+  'कितने': 'many',
+  'कब': 'when',
+  'आज': 'today',
+  'मुझे': 'me',
+  'करूं': 'do',
+  'करूँ': 'do',
+  'करें': 'do',
+  'करना': 'do',
+  'करने': 'do',
+  'करता': 'do',
+  'करती': 'do',
+  'करते': 'do',
+  'पूरा': 'complete',
+  'पूरा करें': 'complete',
+  'क्योंकि': 'why',
+  'जांच': 'check',
+  'जाँच': 'check',
+  'મારા': 'my',
+  'મારી': 'my',
+  'મારું': 'my',
+  'મને': 'me',
+  'કેટલા': 'many',
+  'કેટલી': 'many',
+  'કેટલું': 'much',
+  'કેટલો': 'much',
+  'આજે': 'today',
+  'કરી': 'do',
+  'કરું': 'do',
+  'કરો': 'do',
+  'કરવું': 'do',
+  'કરવા': 'do',
+  'કરતા': 'do',
+  'કરતી': 'do',
+  'કર્યું': 'done',
+  'જોઈએ': 'should',
+  'જોઉં': 'see',
+  'દેખાતો': 'show',
+  'દેખાતી': 'show',
+  'બતાવો': 'show',
+  'દેખાડો': 'show',
+  'ક્યારે': 'when',
+  'કોણ': 'who',
+  'કોણે': 'who',
+  'કઈ': 'which',
+  'કયો': 'which',
+  'કયું': 'which',
+  'શા': 'why',
+  'કાર્ય': 'task',
+  'વેચાણ': 'sales',
+  'ઉત્પાદનનો': 'production',
+  'સપ્લાયર': 'supplier',
+  'ખરીદી': 'purchase',
+  'વળતર': 'return',
+  'પરત': 'return',
+  'ટીમ': 'team',
+  'મેનેજર': 'manager',
+  'એક્ઝિક્યુટિવ': 'executive',
+  'સામાન': 'stock',
+  'ખાતું': 'account',
+  'ચેટ': 'chat',
+  'સ્ક્રીન': 'screen',
+  'શિપિંગ': 'shipping',
+  'લેબલ': 'label',
+  'સેટલમેન્ટ': 'settlement',
+  'આયાત': 'import',
+  'ભાવ': 'price',
+  'કિંમત': 'price',
+  'નફો': 'profit',
+  'હિસાબ': 'accounting',
+  'दिखाई': 'show',
+  'दिखाई देता': 'show',
+  'टास्क': 'task',
+  'बिक्री': 'sales',
+  'खरीद': 'purchase',
+  'लौटाया': 'return',
+  'लौटाई': 'return',
+  'टीम': 'team',
+  'मैनेजर': 'manager',
+  'एक्जीक्यूटिव': 'executive',
+  'कीमत': 'price',
+  'लाभ': 'profit',
+  'जमा': 'submit',
+  'भेजूं': 'send',
+  'बदला': 'change',
+  'बदलूँ': 'change',
+  'जोड़ें': 'add',
+  'अपडेट': 'update',
+  'खोलें': 'open',
+  'मदद': 'help',
+  'મોકલો': 'submit',
+  'સબમિટ': 'submit',
+  'બદલો': 'change',
+  'ઉમેરો': 'add',
+  'અપડેટ': 'update',
+  'મદદ': 'help',
+  'કરાવી': 'do',
+  'થયું': 'happen',
+  'થાય': 'happen',
+  'થઈ': 'happen',
   dekh: 'show',
   dekhatu: 'show',
   dekhato: 'show',
@@ -86,7 +198,60 @@ const FAQ_TERM_ALIASES: Record<string, string> = {
   show: 'show',
   showing: 'show',
   stok: 'stock',
+  mara: 'my',
+  mari: 'my',
+  maru: 'my',
+  mane: 'me',
+  karu: 'do',
+  karo: 'do',
+  karvi: 'do',
+  karva: 'do',
+  karvu: 'do',
+  kevi: 'how',
+  rite: 'how',
+  ketla: 'many',
+  ketli: 'many',
+  ketlu: 'much',
+  ketlo: 'much',
+  kyaare: 'when',
+  kyare: 'when',
+  kyam: 'why',
+  joiye: 'should',
+  joi: 'see',
+  chhu: 'am',
+  chhe: 'is',
+  che: 'is',
   su: 'what',
+  batavo: 'show',
+  samjavo: 'explain',
+  bhuli: 'forgot',
+  bhul: 'forgot',
+  sachu: 'correct',
+  khotu: 'wrong',
+  thayu: 'happen',
+  kemke: 'why',
+  dikha: 'show',
+  kitna: 'much',
+  kitni: 'much',
+  kitne: 'many',
+  mera: 'my',
+  meri: 'my',
+  mere: 'my',
+  mujhe: 'me',
+  karna: 'do',
+  kare: 'do',
+  kahan: 'where',
+  kaha: 'where',
+  kyu: 'why',
+  kyon: 'why',
+  kab: 'when',
+  batao: 'show',
+  dikhta: 'show',
+  dikhti: 'show',
+  dikhata: 'show',
+  dikhati: 'show',
+  meraa: 'my',
+  report: 'report',
 }
 
 const ERP_ASSISTANT_FAQS: AssistantFaqEntry[] = [
@@ -372,6 +537,9 @@ const STOP_WORDS = new Set([
   'of', 'on', 'or', 'the', 'to', 'what', 'when', 'where', 'which', 'who', 'why', 'with',
   'assigned', 'complete', 'daily', 'report', 'task', 'tasks', 'work',
   'shu', 'su', 'kem', 'kai', 'kya', 'ma', 'mane', 'mara', 'mari', 'che', 'chhe',
+  'હું', 'શું', 'કેવી', 'રીતે', 'કેમ', 'છે', 'હૈ', 'है', 'क्या', 'कैसे', 'क्यों',
+  'का', 'की', 'के', 'में', 'से', 'को', 'और', 'मेरा', 'मेरी', 'मेरे', 'मैं', 'हूँ',
+  'છું', 'મારા', 'મારી', 'મારું', 'મને', 'માટે', 'અને', 'પર', 'નો', 'ની', 'નું',
 ])
 
 function faqTokens(value: string) {
@@ -389,12 +557,20 @@ function normalizeFaqText(value: string) {
 
 export function findRelevantAssistantFaqs(question: string, limit = 3): AssistantFaq[] {
   const normalizedQuestion = normalizeFaqText(question)
-  const questionTerms = new Set(faqTokens(question).filter(term => term.length > 1 && !STOP_WORDS.has(term)))
+  const language = detectAssistantFaqLanguage(question)
+  const contentTerms = new Set(['daily', 'report', 'task', 'tasks', 'work'])
+  const questionTerms = new Set(faqTokens(question).filter(term =>
+    term.length > 1 && (!STOP_WORDS.has(term) || (language && contentTerms.has(term)))))
 
   return ERP_ASSISTANT_FAQS
     .map((faq, index) => {
-      const keywords = faq.keywords.map(normalizeFaqText).filter(Boolean)
-      const faqTerms = new Set(keywords.flatMap(faqTokens).filter(term => term.length > 1 && !STOP_WORDS.has(term)))
+      const localizedFaq = ASSISTANT_FAQ_TRANSLATIONS[faq.question]
+      const keywords = [
+        ...faq.keywords,
+        language ? localizedFaq?.[language].question || '' : '',
+      ].map(normalizeFaqText).filter(Boolean)
+      const faqTerms = new Set(keywords.flatMap(faqTokens).filter(term =>
+        term.length > 1 && (!STOP_WORDS.has(term) || (language && contentTerms.has(term)))))
       const phraseScore = keywords.reduce((score, keyword) => {
         if (!` ${normalizedQuestion} `.includes(` ${keyword} `)) return score
         return score + Math.max(2, faqTokens(keyword).length * 2)
@@ -409,14 +585,36 @@ export function findRelevantAssistantFaqs(question: string, limit = 3): Assistan
 }
 
 export function assistantFaqQuestionNeedsLiveData(question: string): boolean {
-  const hasLiveDataTopic = /\b(tasks?|daily work|stock|inventory|sku|product|lead|follow.?up|order|sales|production|machine|target|supplier|vendor|expense|account|report|listing|platform|shipment|dispatch|return|damage|customer|revenue|purchase|manager|executive)\b/i.test(question)
-  const asksForSnapshot = /\b(show|list|find|search|check|how many|how much|current|today|yesterday|actual|balance|available|pending|assigned|what is my|what are my|who is my|my (?:stock|inventory|tasks?|orders?|leads?|reports?)|ketla|ketli|ketlu|ketlo|aaje|aaj|mara|mari)\b/i.test(question)
-  const asksForWorkflow = /\b(how to|how do i|how can i|how should i|steps|workflow|procedure|who can|who handles|where do i|show me how|kem karu|kem karvu|shu rite|kevi rite|kya thi)\b/i.test(question)
+  const language = detectAssistantFaqLanguage(question)
+  if (!language) {
+    const hasLiveDataTopic = /\b(tasks?|daily work|stock|inventory|sku|product|lead|follow.?up|order|sales|production|machine|target|supplier|vendor|expense|account|report|listing|platform|shipment|dispatch|return|damage|customer|revenue|purchase|manager|executive)\b/i.test(question)
+    const asksForSnapshot = /\b(show|list|find|search|check|how many|how much|current|today|yesterday|actual|balance|available|pending|assigned|what is my|what are my|who is my|my (?:stock|inventory|tasks?|orders?|leads?|reports?)|ketla|ketli|ketlu|ketlo|aaje|aaj|mara|mari)\b/i.test(question)
+    const asksForWorkflow = /\b(how to|how do i|how can i|how should i|steps|workflow|procedure|who can|who handles|where do i|show me how|kem karu|kem karvu|shu rite|kevi rite|kya thi)\b/i.test(question)
+    return hasLiveDataTopic && asksForSnapshot && !asksForWorkflow
+  }
+  const normalized = normalizeFaqText(question)
+  const hasLiveDataTopic = /\b(tasks?|daily work|stock|inventory|sku|product|lead|follow.?up|order|sales|production|machine|target|supplier|vendor|expense|account|report|listing|platform|shipment|dispatch|return|damage|customer|revenue|purchase|manager|executive)\b/i.test(normalized) ||
+    (language === 'gu' && /ટાસ્ક|કાર્ય|દૈનિક|સ્ટોક|માલ|ઉત્પાદન|મશીન|લક્ષ્ય|સપ્લાયર|ખાતું|ઓર્ડર|વેચાણ|લીડ|ગ્રાહક|આવક|ખરીદી|રિપોર્ટ/u.test(question)) ||
+    (language === 'hi' && /टास्क|कार्य|दैनिक|स्टॉक|माल|उत्पादन|मशीन|लक्ष्य|आपूर्तिकर्ता|खाता|ऑर्डर|बिक्री|लीड|ग्राहक|आय|खरीद|रिपोर्ट/u.test(question))
+  const asksForSnapshot = /\b(show|list|find|search|check|much|many|how many|how much|current|today|yesterday|actual|balance|available|pending|assigned|my|mine|who|where|ketla|ketli|ketlu|ketlo|aaje|aaj|mara|mari|maru|kitna|kitni|kitne|abhi|mera|meri|mere|dikhao|batao|kaun)\b/i.test(normalized) ||
+    (language === 'gu' && /કેટલા|કેટલી|કેટલું|કેટલો|આજે|હાલ|વર્તમાન|બેલેન્સ|ઉપલબ્ધ|બાકી|મારું|મારી|મારા|બતાવો|દેખાડો|કોણ/u.test(question)) ||
+    (language === 'hi' && /कितना|कितनी|कितने|आज|अभी|वर्तमान|बैलेंस|उपलब्ध|बाकी|मेरा|मेरी|मेरे|बताओ|दिखाओ|कौन/u.test(question))
+  const asksForWorkflow = /\b(how|do|should|steps|workflow|procedure|who can|who handles|show me how|complete|submit|update|change|kem|karu|karvu|shu rite|kevi rite|kya thi|kaise|karna|kaise karu)\b/i.test(normalized) ||
+    (language === 'gu' && /કેવી રીતે|કેમ કરું|કેમ કરવું|કઈ રીતે|શું કરવું|કોણ કરી શકે|પ્રક્રિયા|અપડેટ કરું|નોંધું/u.test(question)) ||
+    (language === 'hi' && /कैसे|क्या करूँ|क्या करना|कौन कर सकता|प्रक्रिया|दर्ज करूँ|अपडेट करूँ/u.test(question))
   return hasLiveDataTopic && asksForSnapshot && !asksForWorkflow
 }
 
 export function getAssistantFaqOnlyAnswer(question: string): string | null {
   const faq = findRelevantAssistantFaqs(question, 1)[0]
   if (!faq) return null
+  const language = detectAssistantFaqLanguage(question)
+  const localized = language ? ASSISTANT_FAQ_TRANSLATIONS[faq.question]?.[language] : undefined
+  if (localized) {
+    const source = language === 'gu'
+      ? 'સ્ત્રોત: ERP FAQ. FAQ-only mode દસ્તાવેજિત માર્ગદર્શન વાપરે છે; live ERP data તપાસ્યું નથી.'
+      : 'स्रोत: ERP FAQ. FAQ-only mode दस्तावेज़ित मार्गदर्शन पर आधारित है; live ERP data जाँचा नहीं गया।'
+    return `${localized.answer}\n\n${source}`
+  }
   return `${faq.answer}\n\nSource: ERP FAQ. FAQ-only mode uses documented guidance and has not checked live ERP data.`
 }
