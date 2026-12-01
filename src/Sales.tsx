@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { BarChart3, Boxes, CheckCircle2, Download, FileSpreadsheet, Phone, Plus, RefreshCw, Save, Search, Store, Target, Upload } from 'lucide-react'
+import { BarChart3, Boxes, CheckCircle2, Download, FileSpreadsheet, Phone, Plus, RefreshCw, Save, Search, Store, Target, Trash2, Upload } from 'lucide-react'
 import type {
   IndiaMartCatalogCandidate, IndiaMartListing, SalesAccount, SalesActivity, SalesActivityType, SalesLead, SalesLeadImportRow, SalesLeadStatus,
   SalesDailyReport, SalesOrder, SalesTarget, SalesTargetPeriod,
@@ -939,15 +939,18 @@ export function SalesLeadsView(props: {
   importLeads: (rows: SalesLeadImportRow[], assignedUserId: string) => Promise<{ added: number; skipped: number }>
   addLead: (lead: Omit<SalesLeadImportRow, 'assignedUserId'> & { assignedUserId: string }) => Promise<void>
   assignLead: (leadId: string, assignedUserId: string) => Promise<void>
+  deleteLead: (leadId: string) => Promise<number>
   updateLead: (input: { leadId: string; status: SalesLeadStatus; activityType: SalesActivityType; outcome: string; notes: string; nextFollowUp: string }) => Promise<void>
 }) {
-  const { role, leads, activities, salesUsers, importLeads, addLead, assignLead, updateLead } = props
+  const { role, leads, activities, salesUsers, importLeads, addLead, assignLead, deleteLead, updateLead } = props
   const [query, setQuery] = useState('')
   const [selectedLeadId, setSelectedLeadId] = useState('')
   const [defaultUserId, setDefaultUserId] = useState('')
   const [fileName, setFileName] = useState('')
   const [importRows, setImportRows] = useState<SalesLeadImportRow[]>([])
   const [importMessage, setImportMessage] = useState('')
+  const [deleteMessage, setDeleteMessage] = useState('')
+  const [deletingLeadId, setDeletingLeadId] = useState('')
   const [busy, setBusy] = useState(false)
   const visibleLeads = useMemo(() => {
     const normalized = query.trim().toLowerCase()
@@ -956,6 +959,21 @@ export function SalesLeadsView(props: {
   const selectedLead = leads.find(lead => lead.id === selectedLeadId) || visibleLeads[0] || leads[0]
   const selectedActivities = activities.filter(activity => activity.leadId === selectedLead?.id).sort((a, b) => b.createdAt.localeCompare(a.createdAt))
   const canEdit = role === 'Sales Executive' || role === 'Super Admin'
+
+  const deleteSelectedLead = async (lead: SalesLead) => {
+    if (!window.confirm(`Permanently delete ${lead.name} and its call history? Any linked sales orders will be kept without a lead link.`)) return
+    setDeletingLeadId(lead.id)
+    setDeleteMessage('')
+    try {
+      const detachedOrders = await deleteLead(lead.id)
+      setSelectedLeadId('')
+      setDeleteMessage(`Lead deleted. ${detachedOrders} linked sales order${detachedOrders === 1 ? '' : 's'} kept.`)
+    } catch (error) {
+      setDeleteMessage(error instanceof Error ? error.message : 'Lead could not be deleted.')
+    } finally {
+      setDeletingLeadId('')
+    }
+  }
 
   const loadFile = async (file?: File) => {
     setImportMessage('')
@@ -1086,9 +1104,10 @@ export function SalesLeadsView(props: {
           </tr>)}
         </tbody></table></div> : <div className="empty-state"><Search size={22} /><strong>No leads found</strong><span>Import a spreadsheet or adjust your search.</span></div>}
       </section>
+      {deleteMessage && <p className="sales-message" role="status" aria-live="polite">{deleteMessage}</p>}
       {selectedLead && <div className="sales-lead-detail">
         <section className="panel">
-          <div className="panel-heading"><div><h2>Update follow-up · {selectedLead.name}</h2><p>{selectedLead.phone} · {selectedLead.assignedUserName}</p></div></div>
+          <div className="panel-heading"><div><h2>Update follow-up · {selectedLead.name}</h2><p>{selectedLead.phone} · {selectedLead.assignedUserName}</p></div>{canEdit && <button className="secondary" type="button" disabled={deletingLeadId !== ''} onClick={() => void deleteSelectedLead(selectedLead)}><Trash2 size={15} /> Delete lead</button>}</div>
           {canEdit ? <form className="field-grid sales-activity-form" onSubmit={event => {
             event.preventDefault()
             const form = event.currentTarget

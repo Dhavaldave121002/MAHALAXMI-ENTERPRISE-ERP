@@ -1202,6 +1202,19 @@ export default function App() {
     notify('Lead reassigned.')
   }
 
+  const deleteSalesLead = async (leadId: string) => {
+    const result = await apiFetch<{ leadId: string; detachedOrders: number }>('/api/erp', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'deleteSalesLead', leadId }),
+    })
+    setSalesLeads(previous => previous.filter(lead => lead.id !== result.leadId))
+    setSalesActivities(previous => previous.filter(activity => activity.leadId !== result.leadId))
+    setSalesOrders(previous => previous.map(order => order.leadId === result.leadId ? { ...order, leadId: '' } : order))
+    workbookLastRefreshAt.current = Date.now()
+    return result.detachedOrders
+  }
+
   const updateSalesLead = async (input: { leadId: string; status: SalesLeadStatus; activityType: SalesActivityType; outcome: string; notes: string; nextFollowUp: string }) => {
     const result = await apiFetch<{ lead: Record<string, unknown>; activity: Record<string, unknown> }>('/api/erp', {
       method: 'POST',
@@ -1668,6 +1681,7 @@ export default function App() {
               salesLeads={salesLeads} salesActivities={salesActivities} salesOrders={salesOrders} indiaMartListings={indiaMartListings} salesTargets={salesTargets}
               salesUsers={salesAccounts} setSalesUsers={setSalesAccounts}
               importSalesLeads={importSalesLeads} addSalesLead={addSalesLead} assignSalesLead={assignSalesLead}
+              deleteSalesLead={deleteSalesLead}
               updateSalesLead={updateSalesLead} createSalesOrder={createSalesOrder} cancelSalesOrder={cancelSalesOrder}
               setSalesTarget={setSalesTarget} previewIndiaMartCatalog={previewIndiaMartCatalog} saveIndiaMartListings={saveIndiaMartListings} />
           )}
@@ -1717,6 +1731,7 @@ function ModuleView(props: {
   importSalesLeads: (rows: SalesLeadImportRow[], assignedUserId: string) => Promise<{ added: number; skipped: number }>
   addSalesLead: (lead: Omit<SalesLeadImportRow, 'assignedUserId'> & { assignedUserId: string }) => Promise<void>
   assignSalesLead: (leadId: string, assignedUserId: string) => Promise<void>
+  deleteSalesLead: (leadId: string) => Promise<number>
   updateSalesLead: (input: { leadId: string; status: SalesLeadStatus; activityType: SalesActivityType; outcome: string; notes: string; nextFollowUp: string }) => Promise<void>
   createSalesOrder: (input: { leadId: string; customerName: string; customerPhone: string; sku: string; productName: string; quantity: number; unitPrice: number; notes: string; salesChannel: 'DIRECT' | 'INDIAMART'; indiaMartListingId?: string }) => Promise<number>
   previewIndiaMartCatalog: () => Promise<IndiaMartCatalogCandidate[]>
@@ -1724,7 +1739,7 @@ function ModuleView(props: {
   cancelSalesOrder: (orderId: string) => Promise<void>
   setSalesTarget: (salesUserId: string, period: SalesTargetPeriod, periodKey: string, targetAmount: number) => Promise<void>
 }) {
-  const { module, clock, products, marketplaceListings, production, productionTargets, rawMaterials, finishedGoods, stockMovements, suppliers, accountExpenses, saveSupplier, updateSupplierActive, saveAccountExpense, graphicDesignTasks, submitGraphicDesignTask, updateGraphicDesignProgress, reviewGraphicDesignTask, workbookMeta, search, setSearch, exportExcel, saveProduct, saveVariant, saveMarketplaceListing, importMarketplaceWorkbook, resetErpData, saveProduction, deleteProduction, reviewProductionQuality, saveProductionTarget, saveRawMaterial, applyStockMovement, initializeZeroFinishedStock, zeroStockInitializationBusy, archiveStockItem, deleteUnusedStockItem, saveMachine, saveMachineStatus, fileRef, importExcel, notify, setModule, machines, users, setUsers, sessionUser, allowedModules, activityAuditWarning, salesLeads, salesActivities, salesOrders, indiaMartListings, salesTargets, salesUsers, setSalesUsers, importSalesLeads, addSalesLead, assignSalesLead, updateSalesLead, createSalesOrder, cancelSalesOrder, setSalesTarget, previewIndiaMartCatalog, saveIndiaMartListings } = props
+  const { module, clock, products, marketplaceListings, production, productionTargets, rawMaterials, finishedGoods, stockMovements, suppliers, accountExpenses, saveSupplier, updateSupplierActive, saveAccountExpense, graphicDesignTasks, submitGraphicDesignTask, updateGraphicDesignProgress, reviewGraphicDesignTask, workbookMeta, search, setSearch, exportExcel, saveProduct, saveVariant, saveMarketplaceListing, importMarketplaceWorkbook, resetErpData, saveProduction, deleteProduction, reviewProductionQuality, saveProductionTarget, saveRawMaterial, applyStockMovement, initializeZeroFinishedStock, zeroStockInitializationBusy, archiveStockItem, deleteUnusedStockItem, saveMachine, saveMachineStatus, fileRef, importExcel, notify, setModule, machines, users, setUsers, sessionUser, allowedModules, activityAuditWarning, salesLeads, salesActivities, salesOrders, indiaMartListings, salesTargets, salesUsers, setSalesUsers, importSalesLeads, addSalesLead, assignSalesLead, deleteSalesLead, updateSalesLead, createSalesOrder, cancelSalesOrder, setSalesTarget, previewIndiaMartCatalog, saveIndiaMartListings } = props
   const [auditEvents, setAuditEvents] = useState<AuditEvent[]>([])
   const [auditLoading, setAuditLoading] = useState(true)
   const [auditError, setAuditError] = useState('')
@@ -2219,6 +2234,7 @@ function ModuleView(props: {
       importLeads={importSalesLeads}
       addLead={addSalesLead}
       assignLead={assignSalesLead}
+      deleteLead={deleteSalesLead}
       updateLead={updateSalesLead}
     /></Suspense>
   }

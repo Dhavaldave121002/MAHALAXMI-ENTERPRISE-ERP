@@ -15,6 +15,7 @@ import {
   appendWorkbookRecord,
   addWorkbookSalesLead,
   assignWorkbookSalesLead,
+  deleteWorkbookSalesLead,
   cancelWorkbookSalesOrder,
   createWorkbookSalesOrder,
   deleteUnusedWorkbookStockItem,
@@ -1739,7 +1740,7 @@ export default async function handler(request: ApiRequest, response: ApiResponse
     const sessionBoundActions = [
       'addRawMaterial', 'applyStockMovement', 'initializeZeroFinishedStock', 'archiveStockItem', 'deleteUnusedStockItem', 'deleteProduction', 'importMarketplaceWorkbook', 'resetErpData',
       'addSupplier', 'setSupplierActive', 'recordAccountExpense',
-      'importSalesLeads', 'addSalesLead', 'assignSalesLead', 'recordSalesActivity', 'createSalesOrder', 'cancelSalesOrder', 'setSalesTarget',
+      'importSalesLeads', 'addSalesLead', 'assignSalesLead', 'deleteSalesLead', 'recordSalesActivity', 'createSalesOrder', 'cancelSalesOrder', 'setSalesTarget',
       'listChatData', 'listChatMessages', 'listChatTyping', 'setChatTyping', 'sendChatMessage', 'readChatAttachment',
     ]
     const data = snapshotActions.includes(action) ? await getWorkbookData() : undefined
@@ -2251,6 +2252,17 @@ export default async function handler(request: ApiRequest, response: ApiResponse
         id: user.id, role: user.role,
         leadId: requiredText(body.leadId, 'Lead', 160),
         assignedUserId: requiredText(body.assignedUserId, 'Sales Executive', 120),
+      })
+      sendJson(response, 200, result)
+      return
+    }
+    if (action === 'deleteSalesLead') {
+      if (!['Sales Executive', 'Super Admin'].includes(user.role)) {
+        throw new ApiError(403, 'Only Sales Executives and the Super Admin can delete sales leads.')
+      }
+      const result = await deleteWorkbookSalesLead({
+        id: user.id, role: user.role,
+        leadId: requiredText(body.leadId, 'Lead', 160),
       })
       sendJson(response, 200, result)
       return

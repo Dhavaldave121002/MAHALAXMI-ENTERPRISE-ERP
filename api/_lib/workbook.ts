@@ -943,6 +943,13 @@ export async function assignWorkbookSalesLead(input: SessionBoundInput & {
   )
 }
 
+export async function deleteWorkbookSalesLead(input: SessionBoundInput & { leadId: string }) {
+  return callAppsScript<{ leadId: string; detachedOrders: number }>(
+    'deleteSalesLead',
+    { ...input, ...sessionBoundPayload(input) },
+  )
+}
+
 export async function recordWorkbookSalesActivity(input: SessionBoundInput & {
   leadId: string
   status: string

@@ -1,8 +1,8 @@
     const ERP_USER_COLUMNS = ['User ID', 'Name', 'Username', 'Role', 'Active', 'Password Salt', 'Password Hash', 'Created At', 'Assigned Platforms', 'Manager ID']
     const ERP_DATA_SHEETS = ['Users', 'Products', 'SKU_Variants', 'Marketplace_Listings', 'Machines', 'Raw_Materials', 'Finished_Goods', 'Stock_Movement', 'Production', 'Production_Targets', 'Sales_Leads', 'Sales_Activities', 'Sales_Orders', 'Sales_Targets', 'Graphic_Design_Tasks', 'Suppliers', 'Accounts_Expenses']
     const ERP_WRITE_SHEETS = ['Products', 'SKU_Variants', 'Machines', 'Production']
-    const ERP_SESSION_BOUND_ACTIONS = ['appendUser', 'setUserActive', 'setUserManager', 'setUserPassword', 'appendRecord', 'addMarketplaceListing', 'recordProduction', 'deleteProduction', 'reviewProductionQuality', 'submitGraphicDesignTask', 'updateGraphicDesignProgress', 'reviewGraphicDesignTask', 'submitGraphicDesignReport', 'listGraphicDesignReports', 'addRawMaterial', 'applyStockMovement', 'initializeZeroFinishedStock', 'archiveStockItem', 'deleteUnusedStockItem', 'importMarketplaceWorkbook', 'resetErpData', 'updateMarketplaceSku', 'updateMarketplaceListing', 'uploadEcommerceLabel', 'listEcommerceLabels', 'downloadEcommerceLabel', 'startCameraClipUpload', 'uploadCameraClipChunk', 'listCameraClips', 'readCameraClipRange', 'cleanupExpiredCameraClips', 'listChatData', 'listChatMessages', 'listChatTyping', 'setChatTyping', 'sendChatMessage', 'readChatAttachment', 'listAssistantState', 'saveAssistantTurn', 'clearAssistantMemory', 'submitEcommerceReport', 'listEcommerceReports', 'listEcommerceTasks', 'createEcommerceTask', 'updateEcommerceTask', 'reviewEcommerceTask', 'submitSalesReport', 'listSalesReports', 'getEcommerceTargets', 'setEcommerceTarget', 'setProductionTarget', 'importSalesLeads', 'addSalesLead', 'assignSalesLead', 'recordSalesActivity', 'createSalesOrder', 'cancelSalesOrder', 'setSalesTarget', 'addSupplier', 'setSupplierActive', 'recordAccountExpense']
-    const ERP_AUDIT_ACTIONS = ['appendUser', 'setUserActive', 'setUserManager', 'setUserPassword', 'appendRecord', 'addMarketplaceListing', 'recordProduction', 'deleteProduction', 'reviewProductionQuality', 'submitGraphicDesignTask', 'updateGraphicDesignProgress', 'reviewGraphicDesignTask', 'submitGraphicDesignReport', 'addRawMaterial', 'applyStockMovement', 'initializeZeroFinishedStock', 'archiveStockItem', 'deleteUnusedStockItem', 'importMarketplaceWorkbook', 'resetErpData', 'updateMarketplaceSku', 'updateMarketplaceListing', 'uploadEcommerceLabel', 'submitEcommerceReport', 'createEcommerceTask', 'updateEcommerceTask', 'reviewEcommerceTask', 'submitSalesReport', 'setEcommerceTarget', 'setProductionTarget', 'importSalesLeads', 'addSalesLead', 'assignSalesLead', 'recordSalesActivity', 'createSalesOrder', 'cancelSalesOrder', 'setSalesTarget', 'addSupplier', 'setSupplierActive', 'recordAccountExpense']
+    const ERP_SESSION_BOUND_ACTIONS = ['appendUser', 'setUserActive', 'setUserManager', 'setUserPassword', 'appendRecord', 'addMarketplaceListing', 'recordProduction', 'deleteProduction', 'reviewProductionQuality', 'submitGraphicDesignTask', 'updateGraphicDesignProgress', 'reviewGraphicDesignTask', 'submitGraphicDesignReport', 'listGraphicDesignReports', 'addRawMaterial', 'applyStockMovement', 'initializeZeroFinishedStock', 'archiveStockItem', 'deleteUnusedStockItem', 'importMarketplaceWorkbook', 'resetErpData', 'updateMarketplaceSku', 'updateMarketplaceListing', 'uploadEcommerceLabel', 'listEcommerceLabels', 'downloadEcommerceLabel', 'startCameraClipUpload', 'uploadCameraClipChunk', 'listCameraClips', 'readCameraClipRange', 'cleanupExpiredCameraClips', 'listChatData', 'listChatMessages', 'listChatTyping', 'setChatTyping', 'sendChatMessage', 'readChatAttachment', 'listAssistantState', 'saveAssistantTurn', 'clearAssistantMemory', 'submitEcommerceReport', 'listEcommerceReports', 'listEcommerceTasks', 'createEcommerceTask', 'updateEcommerceTask', 'reviewEcommerceTask', 'submitSalesReport', 'listSalesReports', 'getEcommerceTargets', 'setEcommerceTarget', 'setProductionTarget', 'importSalesLeads', 'addSalesLead', 'assignSalesLead', 'deleteSalesLead', 'recordSalesActivity', 'createSalesOrder', 'cancelSalesOrder', 'setSalesTarget', 'addSupplier', 'setSupplierActive', 'recordAccountExpense']
+    const ERP_AUDIT_ACTIONS = ['appendUser', 'setUserActive', 'setUserManager', 'setUserPassword', 'appendRecord', 'addMarketplaceListing', 'recordProduction', 'deleteProduction', 'reviewProductionQuality', 'submitGraphicDesignTask', 'updateGraphicDesignProgress', 'reviewGraphicDesignTask', 'submitGraphicDesignReport', 'addRawMaterial', 'applyStockMovement', 'initializeZeroFinishedStock', 'archiveStockItem', 'deleteUnusedStockItem', 'importMarketplaceWorkbook', 'resetErpData', 'updateMarketplaceSku', 'updateMarketplaceListing', 'uploadEcommerceLabel', 'submitEcommerceReport', 'createEcommerceTask', 'updateEcommerceTask', 'reviewEcommerceTask', 'submitSalesReport', 'setEcommerceTarget', 'setProductionTarget', 'importSalesLeads', 'addSalesLead', 'assignSalesLead', 'deleteSalesLead', 'recordSalesActivity', 'createSalesOrder', 'cancelSalesOrder', 'setSalesTarget', 'addSupplier', 'setSupplierActive', 'recordAccountExpense']
     ERP_SESSION_BOUND_ACTIONS.push('importMarketplaceReconciliation')
     ERP_SESSION_BOUND_ACTIONS.push('listMarketplaceReconciliation')
     ERP_AUDIT_ACTIONS.push('importMarketplaceReconciliation')
@@ -463,6 +463,8 @@
           return addSalesLead_(spreadsheet, payload)
         case 'assignSalesLead':
           return assignSalesLead_(spreadsheet, payload)
+        case 'deleteSalesLead':
+          return deleteSalesLead_(spreadsheet, payload)
         case 'recordSalesActivity':
           return recordSalesActivity_(spreadsheet, payload)
         case 'saveIndiaMartListings':
@@ -1196,6 +1198,7 @@
         importSalesLeads: 'Imported sales leads',
         addSalesLead: 'Created sales lead',
         assignSalesLead: 'Assigned sales lead',
+        deleteSalesLead: 'Deleted sales lead',
         recordSalesActivity: 'Recorded sales activity',
         createSalesOrder: 'Created sales order',
         cancelSalesOrder: 'Cancelled sales order',
@@ -2919,6 +2922,55 @@
         appendStockRow_(leadSheet.sheet, leadSheet.headers, lead)
         SpreadsheetApp.flush()
         return { lead: lead, backupName: backupState.backupName }
+      })
+    }
+
+    function deleteSalesLead_(spreadsheet, payload) {
+      const role = String(payload.sessionUserRole || '')
+      const userId = String(payload.sessionUserId || '').trim()
+      if (['Super Admin', 'Sales Executive'].indexOf(role) < 0) {
+        throw apiError_(403, 'Only Sales Executives and the Super Admin can delete sales leads.')
+      }
+      return withWriteLock_(function () {
+        const leadId = String(payload.leadId || '').trim()
+        if (!leadId) throw apiError_(400, 'Choose a lead to delete.')
+        const backupState = { created: false, backupName: '' }
+        const leadSheet = ensureStockSheet_(spreadsheet, 'Sales_Leads', ERP_SALES_LEAD_HEADERS, backupState)
+        const leadRowNumber = findStockRow_(leadSheet.sheet, leadSheet.headers, 'Lead ID', leadId)
+        if (!leadRowNumber) throw apiError_(404, 'Sales lead was not found.')
+        const lead = readStockRow_(leadSheet.sheet, leadSheet.headers, leadRowNumber)
+        if (role === 'Sales Executive' && String(lead['Assigned User ID'] || '') !== userId) {
+          throw apiError_(403, 'You can only delete your own assigned leads.')
+        }
+
+        const activitySheet = ensureStockSheet_(spreadsheet, 'Sales_Activities', ERP_SALES_ACTIVITY_HEADERS, backupState)
+        const orderSheet = ensureStockSheet_(spreadsheet, 'Sales_Orders', ERP_SALES_ORDER_HEADERS, backupState)
+        const activityRowNumbers = readSheetRecords_(spreadsheet, 'Sales_Activities')
+          .filter(function (activity) { return String(activity['Lead ID'] || '').trim() === leadId })
+          .map(function (activity) {
+            return findStockRow_(activitySheet.sheet, activitySheet.headers, 'Activity ID', activity['Activity ID'])
+          })
+          .filter(function (rowNumber) { return rowNumber > 0 })
+          .sort(function (left, right) { return right - left })
+        const matchingOrders = readSheetRecords_(spreadsheet, 'Sales_Orders')
+          .filter(function (order) { return String(order['Lead ID'] || '').trim() === leadId })
+
+        createBackupOnce_(spreadsheet, backupState)
+        let detachedOrders = 0
+        matchingOrders.forEach(function (orderRecord) {
+          const orderId = String(orderRecord['Order ID'] || '').trim()
+          const orderRowNumber = findStockRow_(orderSheet.sheet, orderSheet.headers, 'Order ID', orderId)
+          if (!orderRowNumber) return
+          const order = readStockRow_(orderSheet.sheet, orderSheet.headers, orderRowNumber)
+          if (String(order['Lead ID'] || '').trim() !== leadId) return
+          order['Lead ID'] = ''
+          updateStockRow_(orderSheet.sheet, orderSheet.headers, orderRowNumber, order)
+          detachedOrders += 1
+        })
+        activityRowNumbers.forEach(function (rowNumber) { activitySheet.sheet.deleteRow(rowNumber) })
+        leadSheet.sheet.deleteRow(leadRowNumber)
+        SpreadsheetApp.flush()
+        return { leadId: leadId, detachedOrders: detachedOrders }
       })
     }
 
