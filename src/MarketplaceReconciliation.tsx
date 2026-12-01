@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Download, FileSpreadsheet, RefreshCw, Upload } from 'lucide-react'
+import { Download, FileSpreadsheet, RefreshCw, Trash2, Upload } from 'lucide-react'
 import * as XLSX from 'xlsx'
 import { unzip } from 'fflate'
 
@@ -586,6 +586,7 @@ export function MarketplaceReconciliationView({ user }: Props) {
   const [selectedMonth, setSelectedMonth] = useState('')
   const [loading, setLoading] = useState(isAdmin)
   const [saving, setSaving] = useState(false)
+  const [deletingMonth, setDeletingMonth] = useState(false)
   const [importStatus, setImportStatus] = useState('')
   const [importProgress, setImportProgress] = useState<{ completed: number; total: number } | null>(null)
   const [error, setError] = useState('')
@@ -651,6 +652,38 @@ export function MarketplaceReconciliationView({ user }: Props) {
     const platforms = Array.from(new Set(periodRecords.map(record => record.platform))).sort()
     return platforms.map(platform => ({ platform, ...summarize(periodRecords.filter(record => record.platform === platform)) }))
   }, [periodRecords])
+
+  const deleteSelectedMonth = async () => {
+    const month = selectedMonth
+    if (!month || !periodRecords.length || saving || taxInvoiceSaving || deletingMonth) return
+    if (!window.confirm(
+      `Delete all ${periodRecords.length} marketplace reconciliation records for ${month} across every platform? A backup will be created first. ERP expenses and Meesho tax invoices will not be affected.`,
+    )) return
+    setDeletingMonth(true)
+    setError('')
+    setMessage('')
+    try {
+      const response = await fetch('/api/marketplace-reconciliation', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'deleteMonth', month }),
+      })
+      const result = await response.json() as { error?: string; month?: string; deleted?: number }
+      if (!response.ok) throw new Error(result.error || 'The selected month could not be deleted.')
+      if (result.month !== month || typeof result.deleted !== 'number' ||
+          !Number.isSafeInteger(result.deleted) || result.deleted < 0) {
+        throw new Error('The deletion completed without a valid result. Refresh the dashboard to verify it.')
+      }
+      setRecords(current => current.filter(record => record.transactionDate.slice(0, 7) !== month))
+      setMessage(result.deleted
+        ? `Deleted ${result.deleted} marketplace records for ${month}. You can now import that month’s report again.`
+        : `No marketplace records were found for ${month}.`)
+    } catch (deleteError) {
+      setError(deleteError instanceof Error ? deleteError.message : 'The selected month could not be deleted.')
+    } finally {
+      setDeletingMonth(false)
+    }
+  }
 
   const importFile = async (file?: File) => {
     if (!file) return
@@ -874,10 +907,10 @@ export function MarketplaceReconciliationView({ user }: Props) {
         type="file"
         accept=".csv,.xlsx,.xls,.zip"
         aria-label="Choose marketplace report"
-        disabled={saving || taxInvoiceSaving}
+        disabled={saving || taxInvoiceSaving || deletingMonth}
         onChange={event => void importFile(event.target.files?.[0])}
       />
-      <button className="primary" type="button" disabled={saving || taxInvoiceSaving || !defaultPlatform} onClick={() => fileRef.current?.click()}>
+      <button className="primary" type="button" disabled={saving || taxInvoiceSaving || deletingMonth || !defaultPlatform} onClick={() => fileRef.current?.click()}>
         <Upload size={16} /> {saving ? 'Importing report…' : 'Choose report to import'}
       </button>
       {saving && <div className="reconciliation-import-progress" role="status" aria-live="polite">
@@ -906,10 +939,10 @@ export function MarketplaceReconciliationView({ user }: Props) {
         type="file"
         accept=".zip"
         aria-label="Choose Meesho tax invoice ZIP"
-        disabled={taxInvoiceSaving || saving}
+        disabled={taxInvoiceSaving || saving || deletingMonth}
         onChange={event => void importTaxInvoiceFile(event.target.files?.[0])}
       />
-      <button className="secondary" type="button" disabled={taxInvoiceSaving || saving} onClick={() => taxInvoiceFileRef.current?.click()}>
+      <button className="secondary" type="button" disabled={taxInvoiceSaving || saving || deletingMonth} onClick={() => taxInvoiceFileRef.current?.click()}>
         <Upload size={16} /> {taxInvoiceSaving ? 'Uploading invoices…' : 'Choose Meesho tax invoice ZIP'}
       </button>
       {taxInvoiceSaving && <div className="reconciliation-import-progress" role="status" aria-live="polite">
@@ -963,8 +996,11 @@ export function MarketplaceReconciliationView({ user }: Props) {
     <div className="page-heading">
       <div><p>FINANCE & RECONCILIATION</p><h1>Marketplace Reconciliation</h1><span className="dashboard-description">Consolidated imported marketplace orders, costs, and settlement matching.</span></div>
       <div className="reconciliation-controls">
-        <label>Report period<input aria-label="Filter report month" type="month" value={selectedMonth} onChange={event => setSelectedMonth(event.target.value)} /></label>
-        <button className="secondary" type="button" onClick={() => void refresh()} disabled={loading}><RefreshCw size={16} /> Refresh</button>
+        <label>Report month<input aria-label="Filter or delete report month" type="month" value={selectedMonth} onChange={event => setSelectedMonth(event.target.value)} /></label>
+        {selectedMonth && <button className="secondary reconciliation-delete-button" type="button" onClick={() => void deleteSelectedMonth()} disabled={loading || saving || taxInvoiceSaving || deletingMonth || !periodRecords.length}>
+          <Trash2 size={15} /> {deletingMonth ? 'Deleting…' : `Delete ${selectedMonth}`}
+        </button>}
+        <button className="secondary" type="button" onClick={() => void refresh()} disabled={loading || deletingMonth}><RefreshCw size={16} /> Refresh</button>
       </div>
     </div>
     <div className="reconciliation-admin-import">

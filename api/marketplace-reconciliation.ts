@@ -5,6 +5,7 @@ import {
   ECOMMERCE_PLATFORMS,
   importWorkbookMarketplaceRows,
   importWorkbookMarketplaceTaxInvoices,
+  deleteWorkbookMarketplaceReconciliationMonth,
   downloadWorkbookMarketplaceTaxInvoice,
   listUsers,
   listWorkbookMarketplaceRows,
@@ -275,6 +276,21 @@ export default async function handler(request: ApiRequest, response: ApiResponse
     }
 
     const body = await readJsonBody(request)
+    if (body.action === 'deleteMonth') {
+      if (user.role !== 'Super Admin') {
+        throw new ApiError(403, 'Only the Super Admin can delete marketplace reconciliation data.')
+      }
+      const month = text(body.month, 'Report month', true, 7)
+      if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) {
+        throw new ApiError(400, 'Report month must use YYYY-MM format.')
+      }
+      const result = await deleteWorkbookMarketplaceReconciliationMonth({ ...user, month })
+      if (result.month !== month || !Number.isSafeInteger(result.deleted) || result.deleted < 0) {
+        throw new ApiError(503, 'Apps Script returned an invalid marketplace deletion result.')
+      }
+      sendJson(response, 200, result)
+      return
+    }
     if (body.action === 'listTaxInvoices') {
       requireMeeshoInvoiceAccess(user)
       const result = await listWorkbookMarketplaceTaxInvoices(user)

@@ -5,7 +5,9 @@
     const ERP_AUDIT_ACTIONS = ['appendUser', 'setUserActive', 'setUserManager', 'setUserPassword', 'appendRecord', 'addMarketplaceListing', 'recordProduction', 'deleteProduction', 'reviewProductionQuality', 'submitGraphicDesignTask', 'updateGraphicDesignProgress', 'reviewGraphicDesignTask', 'submitGraphicDesignReport', 'addRawMaterial', 'applyStockMovement', 'initializeZeroFinishedStock', 'archiveStockItem', 'deleteUnusedStockItem', 'importMarketplaceWorkbook', 'resetErpData', 'updateMarketplaceSku', 'updateMarketplaceListing', 'uploadEcommerceLabel', 'submitEcommerceReport', 'createEcommerceTask', 'updateEcommerceTask', 'reviewEcommerceTask', 'submitSalesReport', 'setEcommerceTarget', 'setProductionTarget', 'importSalesLeads', 'addSalesLead', 'assignSalesLead', 'deleteSalesLead', 'recordSalesActivity', 'createSalesOrder', 'cancelSalesOrder', 'setSalesTarget', 'addSupplier', 'setSupplierActive', 'recordAccountExpense']
     ERP_SESSION_BOUND_ACTIONS.push('importMarketplaceReconciliation')
     ERP_SESSION_BOUND_ACTIONS.push('listMarketplaceReconciliation')
+    ERP_SESSION_BOUND_ACTIONS.push('deleteMarketplaceReconciliationMonth')
     ERP_AUDIT_ACTIONS.push('importMarketplaceReconciliation')
+    ERP_AUDIT_ACTIONS.push('deleteMarketplaceReconciliationMonth')
     ERP_SESSION_BOUND_ACTIONS.push('importMarketplaceTaxInvoices', 'listMarketplaceTaxInvoices', 'downloadMarketplaceTaxInvoice')
     ERP_AUDIT_ACTIONS.push('importMarketplaceTaxInvoices')
     ERP_DATA_SHEETS.push('IndiaMART_Listings')
@@ -423,6 +425,8 @@
           return importMarketplaceReconciliation_(spreadsheet, payload)
         case 'listMarketplaceReconciliation':
           return listMarketplaceReconciliation_(spreadsheet, payload)
+        case 'deleteMarketplaceReconciliationMonth':
+          return deleteMarketplaceReconciliationMonth_(spreadsheet, payload)
         case 'importMarketplaceTaxInvoices':
           return importMarketplaceTaxInvoices_(spreadsheet, payload)
         case 'listMarketplaceTaxInvoices':
@@ -1199,6 +1203,7 @@
         addSalesLead: 'Created sales lead',
         assignSalesLead: 'Assigned sales lead',
         deleteSalesLead: 'Deleted sales lead',
+        deleteMarketplaceReconciliationMonth: 'Deleted marketplace reconciliation month',
         recordSalesActivity: 'Recorded sales activity',
         createSalesOrder: 'Created sales order',
         cancelSalesOrder: 'Cancelled sales order',
@@ -1238,7 +1243,7 @@
       const record = payload.record && typeof payload.record === 'object' ? payload.record : {}
       const user = payload.user && typeof payload.user === 'object' ? payload.user : {}
       const candidates = [
-        payload.id, payload.listingId, payload.orderId, payload.leadId, payload.materialId, payload.supplierId, payload.expenseId, payload.executiveId, payload.taskId, payload.machineId,
+        payload.id, payload.listingId, payload.orderId, payload.leadId, payload.materialId, payload.supplierId, payload.expenseId, payload.executiveId, payload.taskId, payload.machineId, payload.month,
         payload.sku, user['User ID'], record.id, record['Internal Product ID'],
         record['Variant ID'], record['Machine ID'], record['Production ID'], record['Movement ID'],
       ]
@@ -4454,6 +4459,53 @@
           return { Date: record.Date, Amount: record.Amount }
         }),
       }
+    }
+
+    function deleteMarketplaceReconciliationMonth_(spreadsheet, payload) {
+      if (String(payload.sessionUserRole || '') !== 'Super Admin') {
+        throw apiError_(403, 'Only the Super Admin can delete marketplace reconciliation data.')
+      }
+      const month = String(payload.month || '').trim()
+      if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) {
+        throw apiError_(400, 'Report month must use YYYY-MM format.')
+      }
+      return withWriteLock_(function () {
+        const sheet = spreadsheet.getSheetByName('Marketplace_Reconciliation')
+        if (!sheet || sheet.getLastRow() < 2 || sheet.getLastColumn() < 1) {
+          return { month: month, deleted: 0 }
+        }
+        const headers = sheet.getRange(1, 1, 1, sheet.getLastColumn())
+          .getDisplayValues()[0]
+          .map(function (value) { return String(value || '').trim() })
+        const dateIndex = headers.indexOf('Transaction Date')
+        if (dateIndex < 0) throw apiError_(503, 'Marketplace reconciliation sheet is missing its Transaction Date column.')
+        const rows = sheet.getRange(2, 1, sheet.getLastRow() - 1, headers.length).getValues()
+        const rowNumbers = []
+        rows.forEach(function (row, index) {
+          const value = row[dateIndex]
+          const transactionDate = value instanceof Date
+            ? Utilities.formatDate(value, spreadsheet.getSpreadsheetTimeZone(), 'yyyy-MM-dd')
+            : String(value || '').trim()
+          if (/^\d{4}-\d{2}-\d{2}$/.test(transactionDate) && transactionDate.slice(0, 7) === month) {
+            rowNumbers.push(index + 2)
+          }
+        })
+        if (!rowNumbers.length) return { month: month, deleted: 0 }
+
+        createBackupOnce_(spreadsheet, { created: false })
+        for (let index = rowNumbers.length - 1; index >= 0;) {
+          const endRow = rowNumbers[index]
+          let startRow = endRow
+          index -= 1
+          while (index >= 0 && rowNumbers[index] === startRow - 1) {
+            startRow = rowNumbers[index]
+            index -= 1
+          }
+          sheet.deleteRows(startRow, endRow - startRow + 1)
+        }
+        invalidateSheetCache_(spreadsheet, 'Marketplace_Reconciliation')
+        return { month: month, deleted: rowNumbers.length }
+      })
     }
 
     function getMarketplaceTaxInvoiceFolder_(createIfMissing) {

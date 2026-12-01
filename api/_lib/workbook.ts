@@ -489,6 +489,15 @@ export async function importWorkbookMarketplaceRows(input: SessionBoundInput & {
   })
 }
 
+export async function deleteWorkbookMarketplaceReconciliationMonth(input: SessionBoundInput & {
+  month: string
+}) {
+  return callAppsScript<{ month: string; deleted: number }>('deleteMarketplaceReconciliationMonth', {
+    month: input.month,
+    ...sessionBoundPayload(input),
+  })
+}
+
 export async function listWorkbookMarketplaceRows(user: SessionBoundInput) {
   return callAppsScript<{
     records: Record<string, unknown>[]

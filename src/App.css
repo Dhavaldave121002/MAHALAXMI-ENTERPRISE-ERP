@@ -339,6 +339,7 @@ main { min-width: 0; }.topbar { height: 72px; background: #fff; border-bottom: 1
 .reconciliation-controls{display:flex;align-items:flex-end;gap:8px}
 .reconciliation-controls label{display:grid;gap:4px;color:#8993a5;font-size:9px}
 .reconciliation-controls input{height:34px;padding:0 8px;border:1px solid #e2e7ef;border-radius:6px;color:#344054}
+.reconciliation-controls .reconciliation-delete-button{color:#bc5252;border-color:#efcaca;background:#fffafa}
 .reconciliation-metrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin:14px 0}
 .reconciliation-metrics .panel{min-width:0;padding:14px}
 .reconciliation-metrics span,.reconciliation-metrics strong,.reconciliation-metrics small{display:block}
