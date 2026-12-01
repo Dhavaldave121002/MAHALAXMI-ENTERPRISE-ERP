@@ -472,6 +472,11 @@ export function AssistantView({ user }: { user: AssistantUser }) {
   const visibleMessages = [...messages, ...generalMessages]
     .sort((left, right) => Date.parse(left.createdAt) - Date.parse(right.createdAt))
   const suggestions = FAQ_SUGGESTIONS[user.role] || FAQ_SUGGESTIONS['Store Manager']
+  const questionSuggestions = [...new Set([...suggestions.slice(0, 2), ...BUSINESS_FAQ_SUGGESTIONS])]
+  const askedQuestions = new Set(visibleMessages
+    .filter(item => item.role === 'user')
+    .map(item => item.content.trim().toLowerCase()))
+  const remainingSuggestions = questionSuggestions.filter(suggestion => !askedQuestions.has(suggestion.toLowerCase()))
 
   return (
     <section className="assistant-page">
@@ -514,7 +519,7 @@ export function AssistantView({ user }: { user: AssistantUser }) {
               <strong>Namaste, {user.name}</strong>
               <p>Ask about documented ERP workflows or use the business-planning FAQs. This chat is currently FAQ-only.</p>
               <div className="assistant-suggestions" aria-label="Suggested Saathi questions">
-                {[...suggestions.slice(0, 2), ...BUSINESS_FAQ_SUGGESTIONS].map(suggestion => (
+                {remainingSuggestions.map(suggestion => (
                   <button key={suggestion} type="button" onClick={() => setMessage(suggestion)} disabled={sending || Boolean(pendingExternal)}>
                     {suggestion}
                   </button>
@@ -547,6 +552,16 @@ export function AssistantView({ user }: { user: AssistantUser }) {
               )}
             </article>
           ))}
+          {visibleMessages.length > 0 && !sending && !pendingExternal && remainingSuggestions.length > 0 && (
+            <div className="assistant-suggestions assistant-followup-suggestions" aria-label="More suggested questions">
+              <strong>More questions</strong>
+              {remainingSuggestions.map(suggestion => (
+                <button key={suggestion} type="button" onClick={() => setMessage(suggestion)}>
+                  {suggestion}
+                </button>
+              ))}
+            </div>
+          )}
           {(sending || transcribingVoice) && <div className="assistant-thinking" role="status"><span /> {transcribingVoice ? 'Transcribing your voice…' : generalTask === 'image' ? 'Creating your image…' : 'Saathi is thinking…'}</div>}
           {pendingExternal && (
             <section className="assistant-external-confirm" aria-label="Confirm OpenAI request">

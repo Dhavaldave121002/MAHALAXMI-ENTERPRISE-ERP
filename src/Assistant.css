@@ -233,6 +233,22 @@
   margin-top: 7px;
 }
 
+.assistant-followup-suggestions {
+  align-self: stretch;
+  max-width: 100%;
+  justify-content: flex-start;
+  margin-top: 2px;
+  padding-top: 12px;
+  border-top: 1px solid #e6ebf0;
+}
+
+.assistant-followup-suggestions > strong {
+  flex-basis: 100%;
+  color: #52657b;
+  font-size: 11px;
+  text-align: left;
+}
+
 .assistant-suggestions button {
   padding: 7px 10px;
   color: #42688e;
