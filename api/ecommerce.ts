@@ -161,6 +161,17 @@ function requireText(value: unknown, label: string, maximum?: number) {
   return result
 }
 
+function requireReportText(value: unknown, label: string) {
+  if (typeof value !== 'string') throw new ApiError(400, `${label} is required.`)
+  const result = value
+    .replace(/\r\n?/g, '\n')
+    .replace(/[\u000B\u000C]/g, '\n')
+    .replace(/[\u0000-\u0008\u000E-\u001F\u007F]/g, '')
+    .trim()
+  if (!result) throw new ApiError(400, `${label} is required.`)
+  return result
+}
+
 export default async function handler(request: ApiRequest, response: ApiResponse) {
   if (!['GET', 'POST'].includes(request.method || '')) {
     response.setHeader('Allow', 'GET, POST')
@@ -226,7 +237,7 @@ export default async function handler(request: ApiRequest, response: ApiResponse
         platform = requirePlatform(body.platform)
         requirePlatformAccess(user, platform)
       }
-      const completed = requireText(body.completed, 'Completed work')
+      const completed = requireReportText(body.completed, 'Completed work')
       if ((body.pending !== undefined && typeof body.pending !== 'string') ||
           (body.issues !== undefined && typeof body.issues !== 'string')) {
         throw new ApiError(400, 'Pending work and issues must be text.')

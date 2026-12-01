@@ -4946,7 +4946,10 @@ function EcommerceWorkspace({
 
   const submitDailyReport = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault()
-    const completed = reportDraft.completed.trim()
+    const form = new FormData(event.currentTarget)
+    const completed = String(form.get('completed') || '').trim()
+    const pending = String(form.get('pending') || '').trim()
+    const issues = String(form.get('issues') || '').trim()
     if (!completed) {
       setActionMessage('Enter completed work before submitting the daily report.')
       return
@@ -4961,8 +4964,8 @@ function EcommerceWorkspace({
           action: 'submitReport',
           platform: user.role === 'E-commerce Manager' ? 'TEAM' : selectedPlatform,
           completed,
-          pending: reportDraft.pending.trim(),
-          issues: reportDraft.issues.trim(),
+          pending,
+          issues,
         }),
       })
       setOwnReports(current => [result.report, ...current.filter(report => report.id !== result.report.id)])
