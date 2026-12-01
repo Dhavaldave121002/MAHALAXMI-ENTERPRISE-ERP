@@ -318,6 +318,25 @@ function number(value: unknown) {
   return Number.isFinite(parsed) ? parsed : 0
 }
 
+function salesTargetPeriodKey(value: unknown, period: string) {
+  const input = text(value)
+  if (period === 'monthly' && /^\d{4}-(0[1-9]|1[0-2])$/.test(input)) return input
+  if (period === 'yearly' && /^\d{4}$/.test(input)) return input
+
+  const parsed = new Date(input)
+  if (!input || Number.isNaN(parsed.getTime())) return input
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Kolkata',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(parsed)
+  const values = Object.fromEntries(parts.map(part => [part.type, part.value]))
+  if (period === 'monthly' && values.day === '01') return `${values.year}-${values.month}`
+  if (period === 'yearly' && values.month === '01' && values.day === '01') return values.year
+  return input
+}
+
 function normalizedStatus(value: unknown): 'Active' | 'Draft' {
   return text(value).toLowerCase() === 'active' ? 'Active' : 'Draft'
 }
@@ -682,7 +701,7 @@ export function getSnapshot(data: WorkbookData, user: PublicUser) {
     if (!id) return []
     const salesUserId = text(row['Sales User ID'])
     const period = text(row.Period).toLowerCase()
-    const periodKey = text(row['Period Key'])
+    const periodKey = salesTargetPeriodKey(row['Period Key'], period)
     const targetAmount = number(row['Target Amount'])
     const validKey = period === 'monthly' ? /^\d{4}-(0[1-9]|1[0-2])$/.test(periodKey)
       : period === 'yearly' ? /^\d{4}$/.test(periodKey)

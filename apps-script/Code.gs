@@ -1337,12 +1337,17 @@
 
       const values = sheet.getRange(1, 1, sheet.getLastRow(), sheet.getLastColumn()).getValues()
       const headers = values.shift().map(function (value) { return String(value || '').trim() })
+      const periodColumn = headers.indexOf('Period')
+      const timeZone = spreadsheet.getSpreadsheetTimeZone()
       return values.filter(function (row) {
         return row.some(function (value) { return value !== '' && value !== null })
       }).map(function (row) {
         const record = {}
         headers.forEach(function (header, index) {
-          if (header) record[header] = serializeCell_(row[index])
+          if (!header) return
+          record[header] = name === 'Sales_Targets' && header === 'Period Key'
+            ? normalizeSalesTargetPeriodKey_(row[index], periodColumn >= 0 ? row[periodColumn] : '', timeZone)
+            : serializeCell_(row[index])
         })
         return record
       })
@@ -3424,8 +3429,10 @@
         if (existing) {
           const rowNumber = findStockRow_(targetSheet.sheet, targetSheet.headers, 'Target ID', target['Target ID'])
           if (!rowNumber) throw apiError_(409, 'The existing sales target could not be located.')
+          targetSheet.sheet.getRange(rowNumber, targetSheet.headers.indexOf('Period Key') + 1).setNumberFormat('@')
           updateStockRow_(targetSheet.sheet, targetSheet.headers, rowNumber, target)
         } else {
+          targetSheet.sheet.getRange(targetSheet.sheet.getLastRow() + 1, targetSheet.headers.indexOf('Period Key') + 1).setNumberFormat('@')
           appendStockRow_(targetSheet.sheet, targetSheet.headers, target)
         }
         SpreadsheetApp.flush()
@@ -6562,6 +6569,24 @@
 
     function serializeCell_(value) {
       return value instanceof Date ? value.toISOString() : value
+    }
+
+    function normalizeSalesTargetPeriodKey_(value, period, timeZone) {
+      const input = value === null || value === undefined ? '' : String(value).trim()
+      if (period === 'monthly' && /^\d{4}-(0[1-9]|1[0-2])$/.test(input)) return input
+      if (period === 'yearly' && /^\d{4}$/.test(input)) return input
+
+      const isIsoDate = /^\d{4}-\d{2}-\d{2}(?:T.*)?$/.test(input)
+      if (!(value instanceof Date) && !isIsoDate) return input
+      const date = value instanceof Date ? value : new Date(input)
+      if (Number.isNaN(date.getTime())) return input
+      const zone = timeZone || Session.getScriptTimeZone()
+      const year = Utilities.formatDate(date, zone, 'yyyy')
+      const month = Utilities.formatDate(date, zone, 'MM')
+      const day = Utilities.formatDate(date, zone, 'dd')
+      if (period === 'monthly' && day === '01') return year + '-' + month
+      if (period === 'yearly' && month === '01' && day === '01') return year
+      return input
     }
 
     function withWriteLock_(operation) {
