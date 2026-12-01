@@ -6,11 +6,25 @@ import './ScreenRecording.css'
 
 const SCREEN_CLIP_DURATION_MS = 5 * 60 * 1000
 const MAX_SCREEN_CLIP_BYTES = 100 * 1024 * 1024
+const RECORDING_SHIFT_END_HOUR_IST = 19
 
 type ScreenRecordingStatus = 'idle' | 'requesting' | 'recording' | 'stopping' | 'error'
+type ScreenRecordingReminder = 'sign-in' | 'stopped' | null
 type ScreenRecordingControlHandle = { stopAndUpload: () => Promise<string> }
 type ScreenRecordingUser = { id: string; name: string; role: string }
 type PictureInPictureCapture = { stream: MediaStream; dispose: () => void }
+
+function millisecondsUntilRecordingShiftEnd(now = Date.now()) {
+  const dateParts = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'Asia/Kolkata',
+    year: 'numeric',
+    month: 'numeric',
+    day: 'numeric',
+  }).formatToParts(now)
+  const value = (type: Intl.DateTimeFormatPartTypes) => Number(dateParts.find(part => part.type === type)?.value)
+  const shiftEndUtc = Date.UTC(value('year'), value('month') - 1, value('day'), RECORDING_SHIFT_END_HOUR_IST - 6, 30)
+  return shiftEndUtc - now
+}
 
 function messageFor(error: unknown) {
   const message = error instanceof Error ? error.message : ''
@@ -163,6 +177,7 @@ export const ScreenRecordingControl = forwardRef<ScreenRecordingControlHandle, {
     const [error, setError] = useState('')
     const [webcamActive, setWebcamActive] = useState(false)
     const [uploadsPending, setUploadsPending] = useState(0)
+    const [reminder, setReminder] = useState<ScreenRecordingReminder>(null)
     const streamRef = useRef<MediaStream | null>(null)
     const cameraStreamRef = useRef<MediaStream | null>(null)
     const pictureInPictureRef = useRef<PictureInPictureCapture | null>(null)
@@ -179,6 +194,14 @@ export const ScreenRecordingControl = forwardRef<ScreenRecordingControlHandle, {
     const uploadErrorRef = useRef('')
     const stopPromiseRef = useRef<Promise<string> | null>(null)
     const stopRef = useRef<() => Promise<string>>(async () => '')
+
+    useEffect(() => {
+      const remaining = millisecondsUntilRecordingShiftEnd()
+      if (remaining <= 0) return
+      setReminder('sign-in')
+      const timeout = window.setTimeout(() => setReminder(null), remaining)
+      return () => window.clearTimeout(timeout)
+    }, [user.id])
 
     const queueClip = useCallback((blob: Blob, startedAt: number, mimeType: string) => {
       if (blob.size > MAX_SCREEN_CLIP_BYTES) {
@@ -321,6 +344,7 @@ export const ScreenRecordingControl = forwardRef<ScreenRecordingControlHandle, {
           if (!failure) failure = `Recording stopped, but the activity event could not be logged: ${messageFor(auditError)}`
         }
         setStatus(failure ? 'error' : 'idle')
+        setReminder(millisecondsUntilRecordingShiftEnd() > 0 ? 'stopped' : null)
         setError(failure)
         return failure
       })()
@@ -490,6 +514,7 @@ export const ScreenRecordingControl = forwardRef<ScreenRecordingControlHandle, {
             setError('Webcam disconnected. Screen recording continues without the webcam.')
           }, { once: true })
         }
+        setReminder(null)
         setStatus('recording')
       } catch (startError) {
         const wasDeclined = !sharePromptResolved && screenShareWasDeclined(startError)
@@ -565,6 +590,12 @@ export const ScreenRecordingControl = forwardRef<ScreenRecordingControlHandle, {
             ? `${webcamActive ? 'Video only, no audio. Webcam appears as a picture-in-picture overlay in private clips and is not streamed live.' : 'Video only, no audio. Screen is recording without webcam. Webcam is not streamed live.'} Clips are deleted after 24 hours. Signed in as ${user.name}.`
             : 'Recording is never automatic. Approve screen sharing and camera access to start; the webcam appears only as a picture-in-picture overlay in saved clips. Stop anytime. No audio, keystrokes, or browser history.'}
         </p>
+        {reminder && status !== 'recording' && <p className="screen-recording-reminder" role="status" aria-live="polite">
+          <Video size={14} />
+          {reminder === 'sign-in'
+            ? 'Reminder: start today’s screen recording if your shift is active. Click Start and approve the browser prompts; recording will not start automatically.'
+            : 'Recording stopped. Restart it if your shift is still active; browser approval is required again.'}
+        </p>}
         {error && <p className="screen-recording-error" role="alert">{error}</p>}
         <div className="screen-recording-actions">
           {status === 'recording'
