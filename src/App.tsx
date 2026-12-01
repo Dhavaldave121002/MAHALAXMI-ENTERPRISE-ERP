@@ -2199,6 +2199,7 @@ function ModuleView(props: {
       role={salesRole}
       listings={indiaMartListings}
       products={products}
+      finishedGoodsSkus={finishedGoods.filter(item => item.status.toLowerCase() !== 'archived').map(item => item.sku)}
       previewCatalog={previewIndiaMartCatalog}
       saveListings={saveIndiaMartListings}
     /></Suspense>

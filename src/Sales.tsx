@@ -434,15 +434,18 @@ export function IndiaMartView(props: {
   role: SalesRole
   listings: IndiaMartListing[]
   products: SalesProduct[]
+  finishedGoodsSkus: string[]
   previewCatalog: () => Promise<IndiaMartCatalogCandidate[]>
   saveListings: (listings: IndiaMartListing[]) => Promise<IndiaMartListing[]>
 }) {
-  const { role, listings: savedListings, products, previewCatalog, saveListings } = props
+  const { role, listings: savedListings, products, finishedGoodsSkus, previewCatalog, saveListings } = props
   const [draftListings, setDraftListings] = useState(savedListings)
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState('')
   const activeProducts = sellableProducts(products)
   const productBySku = new Map(products.map(product => [product.sku.toLowerCase(), product]))
+  const activeProductSkus = new Set(products.filter(product => product.status === 'Active').map(product => product.sku.trim().toLowerCase()))
+  const stockedProductSkus = new Set(finishedGoodsSkus.map(sku => sku.trim().toLowerCase()))
   const canEdit = role === 'Super Admin'
   const activeListings = draftListings.filter(listing => listing.status === 'Active')
   const canSave = draftListings.every(listing =>
@@ -462,7 +465,7 @@ export function IndiaMartView(props: {
       ['Required: Product Name. Use Status=Draft while reviewing new listings.'],
       ['Optional: IndiaMART SKU, ERP SKU, Listing Inventory, Listing Price (INR), Unit Cost (INR), Product URL, Image URL, Listing ID.'],
       ['Product URL must use https://www.mahalaxmienterprise.in.net; Image URL, if provided, must use imimg.com.'],
-      ['Listing Inventory is a separate IndiaMART quantity; it never changes actual ERP stock. Enter 1,000 if that is the listing quantity you want.'],
+      ['Listing Inventory is a separate IndiaMART quantity; it never changes actual ERP stock. The bulk action sets it to 10,000.'],
       ['After importing, review the rows and click Save listing changes. Active listings require a mapped active ERP SKU, price, listing SKU, unit cost, and listing inventory.'],
     ]), 'Instructions')
     XLSX.writeFile(workbook, 'Mahalaxmi-IndiaMART-Listings-Template.xlsx')
@@ -613,18 +616,89 @@ export function IndiaMartView(props: {
     setDraftListings(current => current.map(listing => listing.id === id ? { ...listing, ...patch } : listing))
   }
 
-  const persistListings = async () => {
+  const persistListings = async (listingsToSave = draftListings, successMessage = 'IndiaMART listings saved.') => {
     setBusy(true)
     setMessage('')
     try {
-      const saved = await saveListings(draftListings)
+      const saved = await saveListings(listingsToSave)
       setDraftListings(saved)
-      setMessage('IndiaMART listings saved.')
+      setMessage(successMessage)
     } catch (error) {
       setMessage(error instanceof Error ? error.message : 'IndiaMART listings could not be saved.')
     } finally {
       setBusy(false)
     }
+  }
+
+  const setBulkListingInventoryAndActivate = async () => {
+    const activeListingSkus = new Set<string>()
+    const readyListingIds = new Set<string>()
+    const orderedListings = [
+      ...draftListings.filter(listing => listing.status === 'Active'),
+      ...draftListings.filter(listing => listing.status !== 'Active'),
+    ]
+    const isEligible = (listing: IndiaMartListing) => {
+      const listingSku = listing.listingSku.trim()
+      const normalizedListingSku = listingSku.toLowerCase()
+      const productSku = listing.productSku.trim().toLowerCase()
+      if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/.test(listingSku) ||
+        !activeProductSkus.has(productSku) || !stockedProductSkus.has(productSku) ||
+        listing.listedPrice === null || !Number.isFinite(listing.listedPrice) || listing.listedPrice <= 0 || listing.listedPrice > 100000000 ||
+        listing.unitCost === null || !Number.isFinite(listing.unitCost) || listing.unitCost < 0 || listing.unitCost > 100000000 ||
+        activeListingSkus.has(normalizedListingSku)) return false
+      activeListingSkus.add(normalizedListingSku)
+      return true
+    }
+
+    for (const listing of orderedListings) {
+      if (isEligible(listing)) readyListingIds.add(listing.id.toLowerCase())
+    }
+
+    const invalidActiveCount = draftListings.filter(listing =>
+      listing.status === 'Active' && !readyListingIds.has(listing.id.toLowerCase()),
+    ).length
+    if (invalidActiveCount > 0) {
+      setMessage(`Bulk update stopped: ${invalidActiveCount} active listing(s) are missing a valid ERP mapping, finished-goods stock record, price, unit cost, or unique IndiaMART SKU. Fix those listings first; nothing was saved.`)
+      return
+    }
+
+    if (!window.confirm(
+      `Set IndiaMART listing inventory to 10,000 for all ${draftListings.length} listings and activate every eligible listing? This changes the IndiaMART listing quantity only, not actual ERP stock. Incomplete listings will remain non-active.`,
+    )) return
+
+    const updatedListings = draftListings.map(listing => ({
+      ...listing,
+      listingInventory: 10_000,
+      status: readyListingIds.has(listing.id.toLowerCase()) ? 'Active' as const : listing.status,
+    }))
+    const newlyActivatedCount = updatedListings.filter((listing, index) =>
+      listing.status === 'Active' && draftListings[index].status !== 'Active',
+    ).length
+    const draftCount = updatedListings.filter(listing => listing.status === 'Draft').length
+    const nonActiveListings = updatedListings.filter(listing => listing.status !== 'Active')
+    const inactiveCount = updatedListings.filter(listing => listing.status === 'Inactive').length
+    const needsMappingOrStock = nonActiveListings.filter(listing => {
+      const sku = listing.productSku.trim().toLowerCase()
+      return !activeProductSkus.has(sku) || !stockedProductSkus.has(sku)
+    }).length
+    const needsPrice = nonActiveListings.filter(listing =>
+      listing.listedPrice === null || !Number.isFinite(listing.listedPrice) || listing.listedPrice <= 0 || listing.listedPrice > 100000000,
+    ).length
+    const needsUnitCost = nonActiveListings.filter(listing =>
+      listing.unitCost === null || !Number.isFinite(listing.unitCost) || listing.unitCost < 0 || listing.unitCost > 100000000,
+    ).length
+    const needsUniqueListingSku = nonActiveListings.filter(listing =>
+      !/^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/.test(listing.listingSku.trim()) ||
+      activeListingSkus.has(listing.listingSku.trim().toLowerCase()),
+    ).length
+    const reasons = [
+      needsMappingOrStock ? `${needsMappingOrStock} need an active ERP mapping and stock record` : '',
+      needsPrice ? `${needsPrice} need a valid price` : '',
+      needsUnitCost ? `${needsUnitCost} need a valid unit cost` : '',
+      needsUniqueListingSku ? `${needsUniqueListingSku} need a valid unique IndiaMART SKU` : '',
+    ].filter(Boolean).join('; ')
+    const summary = `Set listing inventory to 10,000 for ${updatedListings.length} listings; activated ${newlyActivatedCount}. ${draftCount} remain Draft and ${inactiveCount} remain Inactive${reasons ? ` (${reasons})` : ''}.`
+    await persistListings(updatedListings, summary)
   }
 
   return (
@@ -635,11 +709,12 @@ export function IndiaMartView(props: {
           <label className="secondary sales-upload-button"><Upload size={16} /> Import Excel / CSV<input type="file" accept=".xlsx,.xls,.csv" disabled={busy} onChange={event => { void importListingsFile(event.target.files?.[0]); event.currentTarget.value = '' }} /></label>
           <button className="secondary" disabled={busy} onClick={downloadTemplate}><Download size={16} /> Template</button>
           <button className="secondary" disabled={busy} onClick={() => void importCatalog()}><RefreshCw size={16} /> Preview website catalog</button>
+          <button className="secondary" disabled={busy || !draftListings.length} onClick={() => void setBulkListingInventoryAndActivate()}>Set 10,000 &amp; activate ready</button>
           <button className="primary" disabled={busy || !canSave} onClick={() => void persistListings()}><Save size={16} /> Save listing changes</button>
         </div>}
       </div>
       {message && <p className="sales-message" role="status">{message}</p>}
-      {canEdit && <p className="sales-readonly-note">IndiaMART listing inventory is separate from actual ERP stock. Enter 1,000 here if needed; sales orders still reserve only real ERP stock.</p>}
+      {canEdit && <p className="sales-readonly-note">IndiaMART listing inventory is separate from actual ERP stock. The bulk action sets it to 10,000; sales orders still reserve only real ERP stock.</p>}
       {!canEdit && <div className="stats-grid sales-stats">
         <article className="stat-card"><div className="stat-icon blue"><Store size={20} /></div><div className="stat-body"><span>Active IndiaMART listings</span><strong>{activeListings.length.toLocaleString('en-IN')}</strong><small>Admin-managed products</small></div></article>
         <article className="stat-card"><div className="stat-icon green"><Boxes size={20} /></div><div className="stat-body"><span>Mapped ERP SKUs in stock</span><strong>{activeListings.filter(listing => (productBySku.get(listing.productSku.toLowerCase())?.stock || 0) > 0).length.toLocaleString('en-IN')}</strong><small>Actual ERP stock available for orders</small></div></article>
