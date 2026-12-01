@@ -234,7 +234,7 @@ const navSections: { label: string; items: Module[] }[] = [
   { label: 'ACCOUNT', items: ['Change Password'] },
 ]
 const settingsModules: Module[] = ['User Management', 'Excel Management', 'Audit Logs']
-const marketplaces = ['Amazon.in', 'Amazon.com', 'Flipkart', 'Meesho', 'Myntra', 'Shopify']
+const marketplaces = ['Amazon.in', 'Amazon.com', 'Flipkart', 'Meesho', 'Myntra', 'Shopify', 'IndiaMART']
 const socialPlatforms = ['Instagram', 'Facebook', 'YouTube', 'LinkedIn']
 const deliveryChannels = ['DIRECT', 'INDIAMART', 'AMAZON', 'FLIPKART', 'MEESHO', 'SHOPIFY', 'MYNTRA']
 const ecommercePlatforms: EcommercePlatform[] = ['AMAZON', 'FLIPKART', 'MEESHO', 'SHOPIFY', 'MYNTRA']
@@ -2198,8 +2198,6 @@ function ModuleView(props: {
     return <Suspense fallback={<div className="panel empty-state">Loading IndiaMART…</div>}><IndiaMartView
       role={salesRole}
       listings={indiaMartListings}
-      products={products}
-      finishedGoodsSkus={finishedGoods.filter(item => item.status.toLowerCase() !== 'archived').map(item => item.sku)}
       previewCatalog={previewIndiaMartCatalog}
       saveListings={saveIndiaMartListings}
     /></Suspense>
@@ -2249,6 +2247,7 @@ function ModuleView(props: {
       leads={salesLeads}
       orders={salesOrders}
       products={products}
+      marketplaceListings={marketplaceListings}
       indiaMartListings={indiaMartListings}
       createOrder={createSalesOrder}
       cancelOrder={cancelSalesOrder}

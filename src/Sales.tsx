@@ -433,27 +433,21 @@ function normalizedListingName(value: string) {
 export function IndiaMartView(props: {
   role: SalesRole
   listings: IndiaMartListing[]
-  products: SalesProduct[]
-  finishedGoodsSkus: string[]
   previewCatalog: () => Promise<IndiaMartCatalogCandidate[]>
   saveListings: (listings: IndiaMartListing[]) => Promise<IndiaMartListing[]>
 }) {
-  const { role, listings: savedListings, products, finishedGoodsSkus, previewCatalog, saveListings } = props
+  const { role, listings: savedListings, previewCatalog, saveListings } = props
   const [draftListings, setDraftListings] = useState(savedListings)
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState('')
-  const activeProducts = sellableProducts(products)
-  const productBySku = new Map(products.map(product => [product.sku.toLowerCase(), product]))
-  const activeProductSkus = new Set(products.filter(product => product.status === 'Active').map(product => product.sku.trim().toLowerCase()))
-  const stockedProductSkus = new Set(finishedGoodsSkus.map(sku => sku.trim().toLowerCase()))
   const canEdit = role === 'Super Admin'
   const activeListings = draftListings.filter(listing => listing.status === 'Active')
   const canSave = draftListings.every(listing =>
     (listing.listingInventory === null ||
       Number.isSafeInteger(listing.listingInventory) && listing.listingInventory >= 0 && listing.listingInventory <= 1000000) &&
     (listing.status !== 'Active' ||
-      Boolean(listing.listingSku && listing.productSku && listing.listedPrice !== null && listing.listedPrice > 0 &&
-        listing.unitCost !== null && listing.unitCost >= 0 && listing.listingInventory !== null && listing.listingInventory > 0)),
+      Boolean(listing.listingSku && listing.listedPrice !== null && listing.listedPrice > 0 &&
+        listing.listingInventory !== null && listing.listingInventory > 0)),
   )
 
   const downloadTemplate = async () => {
@@ -463,10 +457,10 @@ export function IndiaMartView(props: {
     XLSX.utils.book_append_sheet(workbook, XLSX.utils.aoa_to_sheet([
       ['IndiaMART listing import instructions'],
       ['Required: Product Name. Use Status=Draft while reviewing new listings.'],
-      ['Optional: IndiaMART SKU, ERP SKU, Listing Inventory, Listing Price (INR), Unit Cost (INR), Product URL, Image URL, Listing ID.'],
+      ['Optional: IndiaMART SKU, ERP SKU, Listing Inventory, Listing Price (INR), Unit Cost (INR), Product URL, Image URL, Listing ID. ERP SKU is not required for IndiaMART listings.'],
       ['Product URL must use https://www.mahalaxmienterprise.in.net; Image URL, if provided, must use imimg.com.'],
       ['Listing Inventory is a separate IndiaMART quantity; it never changes actual ERP stock. The bulk action sets it to 10,000.'],
-      ['After importing, review the rows and click Save listing changes. Active listings require a mapped active ERP SKU, price, listing SKU, unit cost, and listing inventory.'],
+      ['After importing, review the rows and click Save listing changes. Active listings require a unique IndiaMART SKU, positive price, and positive listing inventory. Unit cost is optional and is used only for gross-profit reporting.'],
     ]), 'Instructions')
     XLSX.writeFile(workbook, 'Mahalaxmi-IndiaMART-Listings-Template.xlsx')
   }
@@ -604,7 +598,7 @@ export function IndiaMartView(props: {
       })
       const importedIds = new Set(refreshed.map(listing => listing.id))
       setDraftListings([...refreshed, ...draftListings.filter(listing => !importedIds.has(listing.id))])
-      setMessage(`${candidates.length} storefront products loaded for review. New listings remain Draft until an Admin maps and activates them.`)
+      setMessage(`${candidates.length} storefront products loaded for review. New listings remain Draft until an Admin assigns a unique IndiaMART SKU and activates them.`)
     } catch (error) {
       setMessage(error instanceof Error ? error.message : 'The IndiaMART catalog could not be loaded.')
     } finally {
@@ -641,19 +635,12 @@ export function IndiaMartView(props: {
     for (const listing of orderedListings) {
       const listingSku = listing.listingSku.trim()
       const normalizedListingSku = listingSku.toLowerCase()
-      const productSku = listing.productSku.trim().toLowerCase()
       const blockers: string[] = []
       if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/.test(listingSku) || activeListingSkus.has(normalizedListingSku)) {
         blockers.push('a valid unique IndiaMART SKU')
       }
-      if (!activeProductSkus.has(productSku) || !stockedProductSkus.has(productSku)) {
-        blockers.push('an active ERP SKU mapping with a finished-goods stock record')
-      }
       if (listing.listedPrice === null || !Number.isFinite(listing.listedPrice) || listing.listedPrice <= 0 || listing.listedPrice > 100000000) {
         blockers.push('a valid positive listing price')
-      }
-      if (listing.unitCost === null || !Number.isFinite(listing.unitCost) || listing.unitCost < 0 || listing.unitCost > 100000000) {
-        blockers.push('a valid unit cost')
       }
       if (blockers.length) {
         blockersByListingId.set(listing.id.toLowerCase(), blockers)
@@ -704,34 +691,27 @@ export function IndiaMartView(props: {
   return (
     <section>
       <div className="page-heading">
-        <div><p>SALES CHANNEL</p><h1>IndiaMART</h1><span className="dashboard-description">Admin maps ERP SKUs, sets IndiaMART listing quantity, price, unit cost, and status.</span></div>
+        <div><p>SALES CHANNEL</p><h1>IndiaMART</h1><span className="dashboard-description">Manage IndiaMART-only SKUs, listing quantity, price, and status. ERP SKU mapping is optional.</span></div>
         {canEdit && <div className="heading-actions">
           <label className="secondary sales-upload-button"><Upload size={16} /> Import Excel / CSV<input type="file" accept=".xlsx,.xls,.csv" disabled={busy} onChange={event => { void importListingsFile(event.target.files?.[0]); event.currentTarget.value = '' }} /></label>
           <button className="secondary" disabled={busy} onClick={downloadTemplate}><Download size={16} /> Template</button>
           <button className="secondary" disabled={busy} onClick={() => void importCatalog()}><RefreshCw size={16} /> Preview website catalog</button>
-          <button className="secondary" disabled={busy || !draftListings.length} onClick={() => void setBulkListingInventoryAndActivate()}>Set 10,000 &amp; activate ready</button>
+          <button className="secondary" disabled={busy || !draftListings.length} onClick={() => void setBulkListingInventoryAndActivate()}>Set 10,000 &amp; activate listings</button>
           <button className="primary" disabled={busy || !canSave} onClick={() => void persistListings()}><Save size={16} /> Save listing changes</button>
         </div>}
       </div>
       {message && <p className="sales-message" role="status">{message}</p>}
-      {canEdit && <p className="sales-readonly-note">IndiaMART listing inventory is separate from actual ERP stock. The bulk action sets it to 10,000; sales orders still reserve only real ERP stock.</p>}
+      {canEdit && <p className="sales-readonly-note">IndiaMART SKUs and listing inventory are separate from ERP stock and other sales channels. The bulk action sets each listing quantity to 10,000.</p>}
       {!canEdit && <div className="stats-grid sales-stats">
         <article className="stat-card"><div className="stat-icon blue"><Store size={20} /></div><div className="stat-body"><span>Active IndiaMART listings</span><strong>{activeListings.length.toLocaleString('en-IN')}</strong><small>Admin-managed products</small></div></article>
-        <article className="stat-card"><div className="stat-icon green"><Boxes size={20} /></div><div className="stat-body"><span>Mapped ERP SKUs in stock</span><strong>{activeListings.filter(listing => (productBySku.get(listing.productSku.toLowerCase())?.stock || 0) > 0).length.toLocaleString('en-IN')}</strong><small>Actual ERP stock available for orders</small></div></article>
+        <article className="stat-card"><div className="stat-icon green"><Boxes size={20} /></div><div className="stat-body"><span>IndiaMART listing inventory</span><strong>{activeListings.reduce((total, listing) => total + (listing.listingInventory || 0), 0).toLocaleString('en-IN')}</strong><small>Separate from ERP stock</small></div></article>
       </div>}
       {draftListings.length ? <div className="table-card entries-table india-mart-table"><table>
-        <thead><tr><th>Storefront product</th><th>IndiaMART SKU</th><th>ERP stock SKU</th><th>ERP stock available</th><th>IndiaMART listing inventory</th><th>Listing price (INR)</th>{canEdit && <th>Unit cost (INR)</th>}<th>Status</th></tr></thead>
+        <thead><tr><th>Storefront product</th><th>IndiaMART SKU</th><th>IndiaMART listing inventory</th><th>Listing price (INR)</th>{canEdit && <th>Unit cost (INR)</th>}<th>Status</th></tr></thead>
         <tbody>{draftListings.map(listing => {
-          const product = productBySku.get(listing.productSku.toLowerCase())
           return <tr key={listing.id}>
             <td><div className="india-mart-product">{listing.imageUrl && <img src={listing.imageUrl} alt="" loading="lazy" />}<div><strong>{listing.productName}</strong>{listing.sourceUrl && <small><a href={listing.sourceUrl} target="_blank" rel="noreferrer">Open storefront listing</a></small>}</div></div></td>
             <td>{canEdit ? <input aria-label={`${listing.productName} IndiaMART SKU`} maxLength={100} value={listing.listingSku} onChange={event => updateListing(listing.id, { listingSku: event.target.value })} /> : <code>{listing.listingSku}</code>}</td>
-            <td>{canEdit
-              ? <select aria-label={`${listing.productName} mapped ERP SKU`} value={listing.productSku} onChange={event => updateListing(listing.id, { productSku: event.target.value })}>
-                <option value="">Map ERP SKU</option>{activeProducts.map(product => <option key={product.sku} value={product.sku}>{product.name} · {product.sku}</option>)}
-              </select>
-              : <code>{listing.productSku || 'Not mapped'}</code>}</td>
-            <td>{product ? product.stock.toLocaleString('en-IN') : '—'}</td>
             <td>{canEdit
               ? <input aria-label={`${listing.productName} IndiaMART listing inventory`} type="number" min="0" max="1000000" step="1" value={listing.listingInventory ?? ''} onChange={event => updateListing(listing.id, { listingInventory: event.target.value === '' ? null : Number(event.target.value) })} />
               : listing.listingInventory === null ? '—' : listing.listingInventory.toLocaleString('en-IN')}</td>
@@ -741,14 +721,14 @@ export function IndiaMartView(props: {
             {canEdit && <td><input aria-label={`${listing.productName} unit cost`} type="number" min="0" step="0.01" value={listing.unitCost ?? ''} onChange={event => updateListing(listing.id, { unitCost: event.target.value === '' ? null : Number(event.target.value) })} /></td>}
             <td>{canEdit
               ? <select aria-label={`${listing.productName} listing status`} value={listing.status} onChange={event => updateListing(listing.id, { status: event.target.value as IndiaMartListing['status'] })}>
-                <option value="Draft">Draft</option><option value="Active" disabled={!listing.listingSku || !listing.productSku || listing.listedPrice === null || listing.listedPrice <= 0 || listing.unitCost === null || listing.listingInventory === null || listing.listingInventory < 1}>Active</option><option value="Inactive">Inactive</option>
+                <option value="Draft">Draft</option><option value="Active" disabled={!listing.listingSku || listing.listedPrice === null || listing.listedPrice <= 0 || listing.listingInventory === null || listing.listingInventory < 1}>Active</option><option value="Inactive">Inactive</option>
               </select>
               : <span className={`status ${listing.status === 'Active' ? 'active' : 'pending'}`}>{listing.status}</span>}</td>
           </tr>
         })}</tbody>
-      </table></div> : <div className="empty-state"><Store size={22} /><strong>No IndiaMART products yet</strong><span>Admin can preview the public storefront catalog and approve products here.</span></div>}
+      </table></div> : <div className="empty-state"><Store size={22} /><strong>No IndiaMART products yet</strong><span>Admin can preview the storefront catalog and create separate IndiaMART listings here.</span></div>}
       {canEdit && draftListings.some(listing => listing.status === 'Active' && (listing.listingInventory === null || listing.listingInventory < 1)) && <p className="sales-readonly-note">Enter a positive IndiaMART listing inventory before saving an Active listing.</p>}
-      {canEdit && draftListings.some(listing => listing.status === 'Active' && listing.unitCost === null) && <p className="sales-readonly-note">Enter an Admin unit cost for every active listing so IndiaMART gross profit can be reported.</p>}
+      {canEdit && draftListings.some(listing => listing.status === 'Active' && listing.unitCost === null) && <p className="sales-readonly-note">Unit cost is optional for activation. Listings without a saved unit cost are excluded from IndiaMART gross-profit calculations.</p>}
     </section>
   )
 }
@@ -807,7 +787,6 @@ export function SalesDashboardView(props: {
   }, 0)
   const indiaMartMissingCost = indiaMartDispatches.filter(movement => indiaMartOrderById.get(movement.referenceId)?.unitCost === null).length
   const activeIndiaMartListings = indiaMartListings.filter(listing => listing.status === 'Active')
-  const productBySku = new Map(products.map(product => [product.sku.toLowerCase(), product]))
   const dueLeads = leads.filter(lead => lead.nextFollowUp && lead.nextFollowUp <= today && !['Converted', 'Lost'].includes(lead.status))
   const reportOrders = [...orders].sort((a, b) => b.createdAt.localeCompare(a.createdAt))
   const targetRows = salesUsers.map(account => {
@@ -945,13 +924,12 @@ export function SalesDashboardView(props: {
         <article className="stat-card"><div className="stat-icon orange"><Phone size={20} /></div><div className="stat-body"><span>Available finished stock</span><strong>{stockUnits.toLocaleString('en-IN')}</strong><small>{availableProducts.filter(product => product.stock > 0).length} stocked SKUs · {dueLeads.length} follow-ups due</small></div></article>
       </div>
       <section className="panel sales-dashboard-orders">
-        <div className="panel-heading"><div><h2>IndiaMART inventory</h2><p>{activeIndiaMartListings.length} active listings · stock is shared with other ERP sales channels</p></div></div>
-        {activeIndiaMartListings.length ? <div className="table-card entries-table"><table><thead><tr><th>IndiaMART SKU</th><th>Product</th><th>ERP stock SKU</th><th>Available stock</th><th>Listing price</th></tr></thead><tbody>
-          {activeIndiaMartListings.map(listing => {
-            const product = productBySku.get(listing.productSku.toLowerCase())
-            return <tr key={listing.id}><td><code>{listing.listingSku}</code></td><td>{listing.productName}</td><td><code>{listing.productSku}</code></td><td>{product ? product.stock.toLocaleString('en-IN') : '—'}</td><td>{listing.listedPrice === null ? '—' : money(listing.listedPrice)}</td></tr>
-          })}
-        </tbody></table></div> : <div className="empty-state"><Store size={22} /><strong>No active IndiaMART listings</strong><span>Admin must map and activate products in the IndiaMART workspace.</span></div>}
+        <div className="panel-heading"><div><h2>IndiaMART inventory</h2><p>{activeIndiaMartListings.length} active listings · IndiaMART SKUs and listing quantities are separate from ERP stock</p></div></div>
+        {activeIndiaMartListings.length ? <div className="table-card entries-table"><table><thead><tr><th>IndiaMART SKU</th><th>Product</th><th>IndiaMART listing inventory</th><th>Listing price</th></tr></thead><tbody>
+          {activeIndiaMartListings.map(listing =>
+            <tr key={listing.id}><td><code>{listing.listingSku}</code></td><td>{listing.productName}</td><td>{listing.listingInventory?.toLocaleString('en-IN') ?? '—'}</td><td>{listing.listedPrice === null ? '—' : money(listing.listedPrice)}</td></tr>
+          )}
+        </tbody></table></div> : <div className="empty-state"><Store size={22} /><strong>No active IndiaMART listings</strong><span>Admin can assign IndiaMART SKUs and activate listings in the IndiaMART workspace.</span></div>}
       </section>
       {role === 'Super Admin' && <section className="panel sales-target-panel">
         <div className="panel-heading"><div><h2>IndiaMART gross profit</h2><p>{selectedMonth} · based on actual dispatch dates and fulfilled quantities</p></div></div>
@@ -1220,11 +1198,12 @@ export function SalesOrdersView(props: {
   leads: SalesLead[]
   orders: SalesOrder[]
   products: SalesProduct[]
+  marketplaceListings: Array<{ platform: string; productSku: string; status: string }>
   indiaMartListings: IndiaMartListing[]
   createOrder: (input: { leadId: string; customerName: string; customerPhone: string; sku: string; productName: string; quantity: number; unitPrice: number; notes: string; salesChannel: 'DIRECT' | 'INDIAMART'; indiaMartListingId?: string }) => Promise<number>
   cancelOrder: (orderId: string) => Promise<void>
 }) {
-  const { role, currentUserId, leads, orders, products, indiaMartListings, createOrder, cancelOrder } = props
+  const { role, currentUserId, leads, orders, products, marketplaceListings, indiaMartListings, createOrder, cancelOrder } = props
   const [customerSelection, setCustomerSelection] = useState('')
   const [selectedSku, setSelectedSku] = useState('')
   const [salesChannel, setSalesChannel] = useState<'DIRECT' | 'INDIAMART'>('DIRECT')
@@ -1234,11 +1213,15 @@ export function SalesOrdersView(props: {
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState('')
   const activeProducts = sellableProducts(products)
+  const b2bProductSkus = new Set(marketplaceListings
+    .filter(listing => listing.platform.toLowerCase() === 'indiamart' && listing.status.toLowerCase() === 'active')
+    .map(listing => listing.productSku.toLowerCase()))
+  const b2bProducts = activeProducts.filter(product => b2bProductSkus.has(product.sku.toLowerCase()))
   const activeIndiaMartListings = indiaMartListings.filter(listing => listing.status === 'Active')
   const selectedIndiaMartListing = activeIndiaMartListings.find(listing => listing.id === selectedIndiaMartListingId)
   const selectedProduct = salesChannel === 'INDIAMART'
     ? activeProducts.find(product => product.sku === selectedIndiaMartListing?.productSku)
-    : activeProducts.find(product => product.sku === selectedSku)
+    : b2bProducts.find(product => product.sku === selectedSku)
   const assignedLeads = leads.filter(lead => role !== 'Sales Executive' || lead.status !== 'Lost')
   const sortedOrders = [...orders].sort((a, b) => b.createdAt.localeCompare(a.createdAt))
 
@@ -1302,7 +1285,7 @@ export function SalesOrdersView(props: {
 
   return (
     <section>
-      <div className="page-heading"><div><p>SALES</p><h1>Sales Orders</h1><span className="dashboard-description">Choose a sales channel. IndiaMART bookings show only active IndiaMART SKUs and use the Admin-managed price and mapped shared ERP stock.</span></div></div>
+      <div className="page-heading"><div><p>SALES</p><h1>Sales Orders</h1><span className="dashboard-description">B2B bookings show only active SKUs assigned to IndiaMART in Product Catalog. IndiaMART bookings use active IndiaMART listings.</span></div></div>
       {role === 'Sales Executive' && <form className="panel form-card sales-order-form" onSubmit={submitOrder}>
         <div className="panel-heading"><div><h2>Book an order</h2><p>A new customer with a phone number is added to Leads and linked to this order.</p></div></div>
         <div className="field-grid">
@@ -1327,14 +1310,15 @@ export function SalesOrdersView(props: {
               setSelectedSku(event.target.value)
               setUnitPrice('')
             }
-          }}><option value="">{salesChannel === 'INDIAMART' ? 'Choose active IndiaMART listing' : 'Choose active SKU'}</option>
+          }}><option value="">{salesChannel === 'INDIAMART' ? 'Choose active IndiaMART listing' : 'Choose active B2B SKU'}</option>
             {salesChannel === 'INDIAMART'
               ? activeIndiaMartListings.map(listing => {
                   const product = activeProducts.find(item => item.sku === listing.productSku)
                   return <option key={listing.id} value={listing.id} disabled={!product || !listing.listedPrice}>{listing.productName} · {listing.listingSku} · IndiaMART {listing.listingInventory ?? '—'} · ERP available {product?.stock ?? 0}</option>
                 })
-              : activeProducts.map(product => <option key={product.sku} value={product.sku}>{product.name} · {product.sku} · Available {product.stock}</option>)}
+              : b2bProducts.map(product => <option key={product.sku} value={product.sku}>{product.name} · {product.sku} · Available {product.stock}</option>)}
           </select></label>
+          {salesChannel === 'DIRECT' && b2bProducts.length === 0 && <small className="field-hint">No active B2B SKUs are assigned to IndiaMART yet. Ask the Production Supervisor to add the IndiaMART platform assignment in Product Catalog.</small>}
           {selectedProduct && <div className="sales-stock-note"><span>Available after existing reservations</span><strong>{selectedProduct.stock.toLocaleString('en-IN')} units</strong></div>}
           <label>Quantity<input name="quantity" type="number" min="1" max="100000" step="1" required value={quantityDraft} onChange={event => setQuantityDraft(event.target.value)} disabled={!selectedProduct} /></label>
           {selectedProduct && Number(quantityDraft) > selectedProduct.stock && <small className="field-hint">The available {selectedProduct.stock.toLocaleString('en-IN')} units will be reserved first; the extra {Math.max(0, Number(quantityDraft) - selectedProduct.stock).toLocaleString('en-IN')} will remain backordered until stock is available.</small>}

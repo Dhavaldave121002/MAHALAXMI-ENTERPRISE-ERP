@@ -100,7 +100,7 @@ type MarketplaceListing = {
   createdAt: string
 }
 
-const MARKETPLACES = ['Amazon.in', 'Amazon.com', 'Flipkart', 'Meesho', 'Myntra', 'Shopify']
+const MARKETPLACES = ['Amazon.in', 'Amazon.com', 'Flipkart', 'Meesho', 'Myntra', 'Shopify', 'IndiaMART']
 const SOCIAL_PLATFORMS = ['Instagram', 'Facebook', 'YouTube', 'LinkedIn'] as const
 const DESIGN_PROGRESS = ['Not started', 'In progress', 'Completed'] as const
 type Machine = { id: string; name: string; type: string; operator: string; status: string }
@@ -1932,12 +1932,6 @@ export default async function handler(request: ApiRequest, response: ApiResponse
       if (!Array.isArray(body.listings) || body.listings.length > 1000) {
         throw new ApiError(400, 'Provide no more than 1,000 IndiaMART listings to save.')
       }
-      const activeSkus = new Set(getSnapshot(data!, user).products
-        .filter(product => product.status === 'Active')
-        .map(product => product.sku.toLowerCase()))
-      const finishedStockSkus = new Set(records(data!, 'Finished_Goods')
-        .filter(row => text(row.Status).toLowerCase() !== 'archived')
-        .map(row => text(row['Product SKU']).toLowerCase()))
       const normalizedListings = body.listings.map((value, index) => {
         if (!value || typeof value !== 'object' || Array.isArray(value)) {
           throw new ApiError(400, `IndiaMART listing ${index + 1} is invalid.`)
@@ -1999,11 +1993,8 @@ export default async function handler(request: ApiRequest, response: ApiResponse
         if (listingInventory !== null && (!Number.isSafeInteger(listingInventory) || listingInventory < 0 || listingInventory > 1000000)) {
           throw new ApiError(400, `IndiaMART listing ${index + 1} has an invalid listing inventory.`)
         }
-        if (status === 'Active' && (!listingSku || !productSku || !listedPrice || unitCost === null || listingInventory === null || listingInventory < 1)) {
-          throw new ApiError(400, `IndiaMART listing ${index + 1} needs an IndiaMART SKU, mapped ERP SKU, positive price, unit cost, and listing inventory before activation.`)
-        }
-        if (status === 'Active' && (!activeSkus.has(productSku.toLowerCase()) || !finishedStockSkus.has(productSku.toLowerCase()))) {
-          throw new ApiError(400, `IndiaMART listing ${index + 1} must map to an active ERP SKU with a finished-goods stock record.`)
+        if (status === 'Active' && (!listingSku || !listedPrice || listingInventory === null || listingInventory < 1)) {
+          throw new ApiError(400, `IndiaMART listing ${index + 1} needs an IndiaMART SKU, positive price, and listing inventory before activation.`)
         }
         return { id, productSku, listingSku, productName, listingInventory, listedPrice, unitCost, sourceUrl, imageUrl, status }
       })

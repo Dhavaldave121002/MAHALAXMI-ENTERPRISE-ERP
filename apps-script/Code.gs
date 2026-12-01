@@ -3119,20 +3119,12 @@
             if (ids[id.toLowerCase()]) throw apiError_(400, 'Duplicate IndiaMART listing ID: ' + id + '.')
             ids[id.toLowerCase()] = true
             if (status === 'Active') {
-              if (!listingSku || !productSku || !listedPrice || unitCost === '' || listingInventory === '' || listingInventory < 1) {
-                throw apiError_(400, 'Active IndiaMART listings require a listing SKU, mapped ERP SKU, positive price, unit cost, and listing inventory.')
+              if (!listingSku || !listedPrice || listingInventory === '' || listingInventory < 1) {
+                throw apiError_(400, 'Active IndiaMART listings require an IndiaMART SKU, positive price, and listing inventory.')
               }
               const skuKey = listingSku.toLowerCase()
               if (activeSkus[skuKey]) throw apiError_(409, 'IndiaMART SKU ' + listingSku + ' is already in use.')
               activeSkus[skuKey] = true
-              if (!findCatalogProductName_(spreadsheet, productSku)) {
-                throw apiError_(409, 'Map active IndiaMART listings to an active ERP product SKU.')
-              }
-              const stockSheet = ensureStockSheet_(spreadsheet, 'Finished_Goods', ERP_FINISHED_GOODS_HEADERS, backupState)
-              const stockRowNumber = findStockRow_(stockSheet.sheet, stockSheet.headers, 'Product SKU', productSku)
-              if (!stockRowNumber || String(readStockRow_(stockSheet.sheet, stockSheet.headers, stockRowNumber).Status || '').toLowerCase() === 'archived') {
-                throw apiError_(409, 'Map active IndiaMART listings to an ERP SKU with a non-archived finished-goods stock record.')
-              }
             }
             return {
               'Listing ID': id,
@@ -3251,6 +3243,14 @@
           }
           const catalogProductName = findCatalogProductName_(spreadsheet, sku)
           if (!catalogProductName) throw apiError_(404, 'Choose an active SKU from the product catalog.')
+          if (salesChannel === 'DIRECT') {
+            const isAssignedToIndiaMart = readSheetRecords_(spreadsheet, 'Marketplace_Listings').some(function (row) {
+              return String(row.Platform || '').trim().toLowerCase() === 'indiamart' &&
+                String(row['Product SKU'] || '').trim().toLowerCase() === sku.toLowerCase() &&
+                String(row.Status || '').trim().toLowerCase() === 'active'
+            })
+            if (!isAssignedToIndiaMart) throw apiError_(409, 'Choose an active IndiaMART/B2B SKU from the product catalog.')
+          }
           const productName = salesChannel === 'INDIAMART' ? listingProductName : requestedProductName || catalogProductName
           if (createLead) {
             const userId = String(payload.sessionUserId || '').trim()
@@ -5760,7 +5760,7 @@
           const platform = String(payload.platform || '').trim()
           const platformSku = String(payload.platformSku || '').trim()
           const productSku = String(payload.productSku || '').trim()
-          const allowedPlatforms = ['Amazon.in', 'Amazon.com', 'Flipkart', 'Meesho', 'Myntra', 'Shopify']
+          const allowedPlatforms = ['Amazon.in', 'Amazon.com', 'Flipkart', 'Meesho', 'Myntra', 'Shopify', 'IndiaMART']
           if (allowedPlatforms.indexOf(platform) < 0) throw apiError_(400, 'Choose a supported marketplace platform.')
           if (!platformSku || platformSku.length > 100 || !productSku || productSku.length > 100) {
             throw apiError_(400, 'A valid platform SKU and product SKU are required.')
@@ -6171,7 +6171,7 @@
 
           const seenListingSkus = new Set()
           const seenListingIds = new Set()
-          const allowedPlatforms = ['Amazon.in', 'Amazon.com', 'Flipkart', 'Meesho', 'Myntra', 'Shopify']
+          const allowedPlatforms = ['Amazon.in', 'Amazon.com', 'Flipkart', 'Meesho', 'Myntra', 'Shopify', 'IndiaMART']
           inputListings.forEach(function (row, index) {
             const label = 'Marketplace listings row ' + (index + 1)
             const listingId = requiredImportText(row, 'Listing ID', label + ' Listing ID', 180)
