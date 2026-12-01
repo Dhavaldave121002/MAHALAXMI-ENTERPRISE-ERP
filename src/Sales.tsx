@@ -633,32 +633,47 @@ export function IndiaMartView(props: {
   const setBulkListingInventoryAndActivate = async () => {
     const activeListingSkus = new Set<string>()
     const readyListingIds = new Set<string>()
+    const blockersByListingId = new Map<string, string[]>()
     const orderedListings = [
       ...draftListings.filter(listing => listing.status === 'Active'),
       ...draftListings.filter(listing => listing.status !== 'Active'),
     ]
-    const isEligible = (listing: IndiaMartListing) => {
+    for (const listing of orderedListings) {
       const listingSku = listing.listingSku.trim()
       const normalizedListingSku = listingSku.toLowerCase()
       const productSku = listing.productSku.trim().toLowerCase()
-      if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/.test(listingSku) ||
-        !activeProductSkus.has(productSku) || !stockedProductSkus.has(productSku) ||
-        listing.listedPrice === null || !Number.isFinite(listing.listedPrice) || listing.listedPrice <= 0 || listing.listedPrice > 100000000 ||
-        listing.unitCost === null || !Number.isFinite(listing.unitCost) || listing.unitCost < 0 || listing.unitCost > 100000000 ||
-        activeListingSkus.has(normalizedListingSku)) return false
+      const blockers: string[] = []
+      if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/.test(listingSku) || activeListingSkus.has(normalizedListingSku)) {
+        blockers.push('a valid unique IndiaMART SKU')
+      }
+      if (!activeProductSkus.has(productSku) || !stockedProductSkus.has(productSku)) {
+        blockers.push('an active ERP SKU mapping with a finished-goods stock record')
+      }
+      if (listing.listedPrice === null || !Number.isFinite(listing.listedPrice) || listing.listedPrice <= 0 || listing.listedPrice > 100000000) {
+        blockers.push('a valid positive listing price')
+      }
+      if (listing.unitCost === null || !Number.isFinite(listing.unitCost) || listing.unitCost < 0 || listing.unitCost > 100000000) {
+        blockers.push('a valid unit cost')
+      }
+      if (blockers.length) {
+        blockersByListingId.set(listing.id.toLowerCase(), blockers)
+        continue
+      }
       activeListingSkus.add(normalizedListingSku)
-      return true
-    }
-
-    for (const listing of orderedListings) {
-      if (isEligible(listing)) readyListingIds.add(listing.id.toLowerCase())
+      readyListingIds.add(listing.id.toLowerCase())
     }
 
     const invalidActiveCount = draftListings.filter(listing =>
       listing.status === 'Active' && !readyListingIds.has(listing.id.toLowerCase()),
     ).length
     if (invalidActiveCount > 0) {
-      setMessage(`Bulk update stopped: ${invalidActiveCount} active listing(s) are missing a valid ERP mapping, finished-goods stock record, price, unit cost, or unique IndiaMART SKU. Fix those listings first; nothing was saved.`)
+      const blockedDetails = draftListings
+        .filter(listing => listing.status === 'Active' && blockersByListingId.has(listing.id.toLowerCase()))
+        .slice(0, 5)
+        .map(listing => `${listing.productName}: needs ${blockersByListingId.get(listing.id.toLowerCase())?.join(', ')}`)
+        .join('; ')
+      const moreCount = invalidActiveCount > 5 ? `; and ${invalidActiveCount - 5} more` : ''
+      setMessage(`Bulk update stopped: ${blockedDetails}${moreCount}. Fix active listings first; nothing was saved.`)
       return
     }
 
@@ -674,30 +689,15 @@ export function IndiaMartView(props: {
     const newlyActivatedCount = updatedListings.filter((listing, index) =>
       listing.status === 'Active' && draftListings[index].status !== 'Active',
     ).length
-    const draftCount = updatedListings.filter(listing => listing.status === 'Draft').length
-    const nonActiveListings = updatedListings.filter(listing => listing.status !== 'Active')
-    const inactiveCount = updatedListings.filter(listing => listing.status === 'Inactive').length
-    const needsMappingOrStock = nonActiveListings.filter(listing => {
-      const sku = listing.productSku.trim().toLowerCase()
-      return !activeProductSkus.has(sku) || !stockedProductSkus.has(sku)
-    }).length
-    const needsPrice = nonActiveListings.filter(listing =>
-      listing.listedPrice === null || !Number.isFinite(listing.listedPrice) || listing.listedPrice <= 0 || listing.listedPrice > 100000000,
-    ).length
-    const needsUnitCost = nonActiveListings.filter(listing =>
-      listing.unitCost === null || !Number.isFinite(listing.unitCost) || listing.unitCost < 0 || listing.unitCost > 100000000,
-    ).length
-    const needsUniqueListingSku = nonActiveListings.filter(listing =>
-      !/^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/.test(listing.listingSku.trim()) ||
-      activeListingSkus.has(listing.listingSku.trim().toLowerCase()),
-    ).length
-    const reasons = [
-      needsMappingOrStock ? `${needsMappingOrStock} need an active ERP mapping and stock record` : '',
-      needsPrice ? `${needsPrice} need a valid price` : '',
-      needsUnitCost ? `${needsUnitCost} need a valid unit cost` : '',
-      needsUniqueListingSku ? `${needsUniqueListingSku} need a valid unique IndiaMART SKU` : '',
-    ].filter(Boolean).join('; ')
-    const summary = `Set listing inventory to 10,000 for ${updatedListings.length} listings; activated ${newlyActivatedCount}. ${draftCount} remain Draft and ${inactiveCount} remain Inactive${reasons ? ` (${reasons})` : ''}.`
+    const blockedListings = updatedListings.filter(listing => blockersByListingId.has(listing.id.toLowerCase()))
+    const blockedDetails = blockedListings
+      .slice(0, 5)
+      .map(listing => `${listing.productName}: needs ${blockersByListingId.get(listing.id.toLowerCase())?.join(', ')}`)
+      .join('; ')
+    const moreCount = blockedListings.length > 5 ? `; and ${blockedListings.length - 5} more` : ''
+    const summary = blockedListings.length
+      ? `Set listing inventory to 10,000 for ${updatedListings.length} listings; activated ${newlyActivatedCount}. ${blockedListings.length} remain non-active until these are fixed: ${blockedDetails}${moreCount}.`
+      : `Set listing inventory to 10,000 for ${updatedListings.length} listings and activated ${newlyActivatedCount}. All listings are now Active.`
     await persistListings(updatedListings, summary)
   }
 
