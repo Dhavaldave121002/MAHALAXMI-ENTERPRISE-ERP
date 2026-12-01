@@ -675,7 +675,7 @@ export function getSnapshot(data: WorkbookData, user: PublicUser) {
     }
     if (status === 'Active') {
       const key = listingSku.toLowerCase()
-      if (!listingSku || !productSku || listedPrice === null || listedPrice <= 0 || unitCost === null || activeListingSkus.has(key)) {
+      if (!listingSku || listedPrice === null || listedPrice <= 0 || listingInventory === null || listingInventory < 1 || activeListingSkus.has(key)) {
         throw new ApiError(503, 'An active IndiaMART listing is missing required fields or has a duplicate IndiaMART SKU.')
       }
       activeListingSkus.add(key)
