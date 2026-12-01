@@ -2283,9 +2283,13 @@ export default async function handler(request: ApiRequest, response: ApiResponse
       if (salesChannel !== 'DIRECT' && salesChannel !== 'INDIAMART') throw new ApiError(400, 'Choose a supported sales channel.')
       const leadId = text(body.leadId)
       const customerName = text(body.customerName)
+      const customerPhone = leadId ? '' : requiredText(body.customerPhone, 'Customer phone', 40)
       const productName = text(body.productName)
       if (leadId.length > 160 || customerName.length > 180 || productName.length > 300) {
         throw new ApiError(400, 'Customer name, product name, or lead ID is too long.')
+      }
+      if (customerPhone && customerPhone.replace(/\D/g, '').length < 7) {
+        throw new ApiError(400, 'Enter a valid customer phone number with at least 7 digits.')
       }
       if (!leadId && !customerName) {
         throw new ApiError(400, 'Choose an assigned lead or enter a customer name.')
@@ -2302,7 +2306,7 @@ export default async function handler(request: ApiRequest, response: ApiResponse
         throw new ApiError(400, 'Enter a valid order quantity, unit price, and note of 500 characters or fewer.')
       }
       const result = await createWorkbookSalesOrder({
-        id: user.id, role: user.role, leadId, customerName, sku, productName, quantity, unitPrice, salesChannel, indiaMartListingId,
+        id: user.id, role: user.role, leadId, customerName, customerPhone, sku, productName, quantity, unitPrice, salesChannel, indiaMartListingId,
         notes,
       })
       sendJson(response, 201, {

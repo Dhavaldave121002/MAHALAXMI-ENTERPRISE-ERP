@@ -1127,7 +1127,7 @@ export function SalesOrdersView(props: {
   orders: SalesOrder[]
   products: SalesProduct[]
   indiaMartListings: IndiaMartListing[]
-  createOrder: (input: { leadId: string; customerName: string; sku: string; productName: string; quantity: number; unitPrice: number; notes: string; salesChannel: 'DIRECT' | 'INDIAMART'; indiaMartListingId?: string }) => Promise<number>
+  createOrder: (input: { leadId: string; customerName: string; customerPhone: string; sku: string; productName: string; quantity: number; unitPrice: number; notes: string; salesChannel: 'DIRECT' | 'INDIAMART'; indiaMartListingId?: string }) => Promise<number>
   cancelOrder: (orderId: string) => Promise<void>
 }) {
   const { role, currentUserId, leads, orders, products, indiaMartListings, createOrder, cancelOrder } = props
@@ -1155,10 +1155,14 @@ export function SalesOrdersView(props: {
     const selectedLeadId = String(values.get('leadId') || '')
     const isCustomCustomer = selectedLeadId === '__custom_customer__'
     const customerName = isCustomCustomer ? String(values.get('customerName') || '').trim() : ''
+    const customerPhone = isCustomCustomer ? String(values.get('customerPhone') || '').trim() : ''
     const quantity = Number(values.get('quantity'))
     const price = salesChannel === 'INDIAMART' ? selectedIndiaMartListing?.listedPrice ?? 0 : Number(unitPrice)
-    if ((isCustomCustomer && (!customerName || customerName.length > 180)) ||
-        (!isCustomCustomer && !assignedLeads.some(lead => lead.id === selectedLeadId)) ||
+    if (isCustomCustomer && (!customerName || customerName.length > 180 || customerPhone.replace(/\D/g, '').length < 7)) {
+      setMessage('Enter a customer name and phone number with at least 7 digits.')
+      return
+    }
+    if ((!isCustomCustomer && !assignedLeads.some(lead => lead.id === selectedLeadId)) ||
         !selectedProduct || !Number.isInteger(quantity) || quantity < 1 || quantity > 100000 ||
         !Number.isFinite(price) || price <= 0 ||
         salesChannel === 'INDIAMART' && !selectedIndiaMartListing) {
@@ -1176,6 +1180,7 @@ export function SalesOrdersView(props: {
       const reservedQuantity = await createOrder({
         leadId: isCustomCustomer ? '' : selectedLeadId,
         customerName,
+        customerPhone,
         sku: selectedProduct.sku,
         productName: salesChannel === 'INDIAMART' ? '' : productName,
         quantity,
@@ -1205,7 +1210,7 @@ export function SalesOrdersView(props: {
     <section>
       <div className="page-heading"><div><p>SALES</p><h1>Sales Orders</h1><span className="dashboard-description">Choose a sales channel. IndiaMART bookings show only active IndiaMART SKUs and use the Admin-managed price and mapped shared ERP stock.</span></div></div>
       {role === 'Sales Executive' && <form className="panel form-card sales-order-form" onSubmit={submitOrder}>
-        <div className="panel-heading"><div><h2>Book an order</h2><p>Custom customer and product names are saved only with the order, never as leads or catalog/listing products.</p></div></div>
+        <div className="panel-heading"><div><h2>Book an order</h2><p>A new customer with a phone number is added to Leads and linked to this order.</p></div></div>
         <div className="field-grid">
           <label>Sales channel<select value={salesChannel} onChange={event => {
             const channel = event.target.value as 'DIRECT' | 'INDIAMART'
@@ -1215,7 +1220,10 @@ export function SalesOrdersView(props: {
             setUnitPrice('')
           }}><option value="DIRECT">Direct sales</option><option value="INDIAMART">IndiaMART</option></select></label>
           <label>Customer / lead<select name="leadId" required value={customerSelection} onChange={event => setCustomerSelection(event.target.value)}><option value="">Choose assigned lead</option>{assignedLeads.map(lead => <option key={lead.id} value={lead.id}>{lead.name} · {lead.phone}</option>)}<option value="__custom_customer__">Enter a one-time customer name</option></select></label>
-          {customerSelection === '__custom_customer__' && <label>Customer name<input name="customerName" required maxLength={180} placeholder="Enter customer name for this order" /></label>}
+          {customerSelection === '__custom_customer__' && <>
+            <label>Customer name<input name="customerName" required maxLength={180} placeholder="Enter customer name" /></label>
+            <label>Customer phone<input name="customerPhone" type="tel" required maxLength={40} placeholder="At least 7 digits" /></label>
+          </>}
           {salesChannel === 'DIRECT' && <label>One-time product name (optional)<input name="productName" maxLength={300} placeholder={selectedProduct?.name || 'Enter a name for this order'} /><small className="field-hint">Saved on this order only. Select an active inventory SKU below to reserve stock; this name will not be added to the catalog or listings.</small></label>}
           <label>{salesChannel === 'INDIAMART' ? 'IndiaMART listing SKU' : 'Product SKU'}<select value={salesChannel === 'INDIAMART' ? selectedIndiaMartListingId : selectedSku} required onChange={event => {
             if (salesChannel === 'INDIAMART') {

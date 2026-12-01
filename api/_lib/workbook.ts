@@ -960,6 +960,7 @@ export async function recordWorkbookSalesActivity(input: SessionBoundInput & {
 export async function createWorkbookSalesOrder(input: SessionBoundInput & {
   leadId: string
   customerName: string
+  customerPhone: string
   sku: string
   productName: string
   quantity: number
@@ -972,6 +973,7 @@ export async function createWorkbookSalesOrder(input: SessionBoundInput & {
     order: Record<string, unknown>
     item: Record<string, unknown>
     movement: Record<string, unknown> | null
+    lead: Record<string, unknown>
   }>('createSalesOrder', { ...input, ...sessionBoundPayload(input) })
 }
 

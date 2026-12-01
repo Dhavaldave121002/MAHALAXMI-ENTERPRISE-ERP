@@ -3114,8 +3114,9 @@
     function createSalesOrder_(spreadsheet, payload) {
       if (String(payload.sessionUserRole || '') !== 'Sales Executive') throw apiError_(403, 'Only a Sales Executive can book a sales order.')
       return withWriteLock_(function () {
-        const leadId = String(payload.leadId || '').trim()
+        let leadId = String(payload.leadId || '').trim()
         const customerName = String(payload.customerName || '').trim()
+        const customerPhone = String(payload.customerPhone || '').trim()
         const requestedProductName = String(payload.productName || '').trim()
         const salesChannel = String(payload.salesChannel || 'DIRECT').trim()
         const listingId = String(payload.indiaMartListingId || '').trim()
@@ -3126,12 +3127,13 @@
         let indiaMartSku = ''
         let listingProductName = ''
         const notes = String(payload.notes || '').trim()
-        if ((!leadId && !customerName) || customerName.length > 180 || requestedProductName.length > 300 ||
+        if ((!leadId && (!customerName || customerPhone.length > 40 || customerPhone.replace(/\D/g, '').length < 7)) ||
+            customerName.length > 180 || requestedProductName.length > 300 ||
             !Number.isInteger(quantity) || quantity < 1 || quantity > 100000 ||
             ['DIRECT', 'INDIAMART'].indexOf(salesChannel) < 0 ||
             salesChannel === 'DIRECT' && !sku ||
             salesChannel === 'INDIAMART' && !listingId) {
-          throw apiError_(400, 'Choose an assigned lead or enter a customer name, choose a product SKU, and enter a whole-number quantity greater than zero.')
+          throw apiError_(400, 'Choose an assigned lead or enter a customer name and valid phone number, choose a product SKU, and enter a whole-number quantity greater than zero.')
         }
         if (salesChannel === 'DIRECT' && (!Number.isFinite(unitPrice) || unitPrice <= 0 || unitPrice > 100000000) || notes.length > 500) {
           throw apiError_(400, 'Enter a valid unit price and optional order note.')
@@ -3140,6 +3142,7 @@
         let leadSheet = null
         let leadRowNumber = 0
         let lead = null
+        let createLead = false
         if (leadId) {
           leadSheet = ensureStockSheet_(spreadsheet, 'Sales_Leads', ERP_SALES_LEAD_HEADERS, backupState)
           leadRowNumber = findStockRow_(leadSheet.sheet, leadSheet.headers, 'Lead ID', leadId)
@@ -3149,6 +3152,25 @@
             throw apiError_(403, 'You can only book orders for your assigned leads.')
           }
           if (String(lead.Status || '').toLowerCase() === 'lost') throw apiError_(409, 'A lost lead cannot be converted into an order.')
+        } else {
+          const userId = String(payload.sessionUserId || '').trim()
+          const phoneKey = customerPhone.replace(/\D/g, '')
+          leadSheet = ensureStockSheet_(spreadsheet, 'Sales_Leads', ERP_SALES_LEAD_HEADERS, backupState)
+          const matchingLead = readSheetRecords_(spreadsheet, 'Sales_Leads').find(function (row) {
+            return String(row.Phone || '').replace(/\D/g, '') === phoneKey
+          })
+          if (matchingLead) {
+            leadId = String(matchingLead['Lead ID'] || '').trim()
+            leadRowNumber = findStockRow_(leadSheet.sheet, leadSheet.headers, 'Lead ID', leadId)
+            if (!leadId || !leadRowNumber) throw apiError_(500, 'The matching customer lead is corrupted and cannot be linked to this order.')
+            lead = readStockRow_(leadSheet.sheet, leadSheet.headers, leadRowNumber)
+            if (String(lead['Assigned User ID'] || '') !== userId) {
+              throw apiError_(409, 'A lead with this phone number is assigned to another Sales Executive.')
+            }
+            if (String(lead.Status || '').toLowerCase() === 'lost') throw apiError_(409, 'A lost lead cannot be converted into an order.')
+          } else {
+            createLead = true
+          }
         }
         if (salesChannel === 'INDIAMART') {
           const listingSheet = ensureStockSheet_(spreadsheet, 'IndiaMART_Listings', ERP_INDIAMART_LISTING_HEADERS, backupState)
@@ -3168,6 +3190,25 @@
         const catalogProductName = findCatalogProductName_(spreadsheet, sku)
         if (!catalogProductName) throw apiError_(404, 'Choose an active SKU from the product catalog.')
         const productName = salesChannel === 'INDIAMART' ? listingProductName : requestedProductName || catalogProductName
+        if (createLead) {
+          const userId = String(payload.sessionUserId || '').trim()
+          const executive = assertSalesExecutive_(spreadsheet, userId)
+          const orderLeadNotes = [
+            'Order product: ' + productName,
+            'SKU: ' + sku,
+            'Quantity: ' + quantity,
+            notes ? 'Order notes: ' + notes : '',
+          ].filter(Boolean).join('\n')
+          const input = salesLeadInput_({
+            enquiryDate: Utilities.formatDate(new Date(), 'Asia/Kolkata', 'yyyy-MM-dd'),
+            name: customerName,
+            phone: customerPhone,
+            productInterest: productName.length <= 180 ? productName : sku,
+            notes: orderLeadNotes,
+          }, userId)
+          lead = makeSalesLeadRecord_(input, executive, payload, new Date().toISOString())
+          leadId = String(lead['Lead ID'])
+        }
 
         const stockSheet = ensureStockSheet_(spreadsheet, 'Finished_Goods', ERP_FINISHED_GOODS_HEADERS, backupState)
         const movementSheet = ensureStockSheet_(spreadsheet, 'Stock_Movement', ERP_STOCK_MOVEMENT_HEADERS, backupState)
@@ -3216,13 +3257,17 @@
             createdBy: payload.createdBy, itemType: 'Finished Goods', salesChannel: salesChannel,
           }), backupState)
           : null
-        if (lead) {
+        if (lead && createLead) {
+          lead.Status = 'Converted'
+          lead['Updated At'] = now
+          appendStockRow_(leadSheet.sheet, leadSheet.headers, lead)
+        } else if (lead) {
           lead.Status = 'Converted'
           lead['Updated At'] = now
           updateStockRow_(leadSheet.sheet, leadSheet.headers, leadRowNumber, lead)
         }
         SpreadsheetApp.flush()
-        return { order: order, item: item, movement: movement }
+        return { order: order, item: item, movement: movement, lead: lead }
       })
     }
 

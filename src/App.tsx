@@ -1236,8 +1236,8 @@ export default function App() {
     return result.listings
   }
 
-  const createSalesOrder = async (input: { leadId: string; customerName: string; sku: string; productName: string; quantity: number; unitPrice: number; notes: string; salesChannel: 'DIRECT' | 'INDIAMART'; indiaMartListingId?: string }) => {
-    const result = await apiFetch<{ order: Record<string, unknown>; item: Record<string, unknown>; movement?: Record<string, unknown> | null }>('/api/erp', {
+  const createSalesOrder = async (input: { leadId: string; customerName: string; customerPhone: string; sku: string; productName: string; quantity: number; unitPrice: number; notes: string; salesChannel: 'DIRECT' | 'INDIAMART'; indiaMartListingId?: string }) => {
+    const result = await apiFetch<{ order: Record<string, unknown>; item: Record<string, unknown>; movement?: Record<string, unknown> | null; lead: Record<string, unknown> }>('/api/erp', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ action: 'createSalesOrder', ...input }),
@@ -1253,11 +1253,8 @@ export default function App() {
       ? { ...product, stock: item.availableStock }
       : product))
     if (movement) setStockMovements(previous => [movement, ...previous.filter(existing => existing.id !== movement.id)])
-    if (input.leadId) {
-      setSalesLeads(previous => previous.map(lead => lead.id === input.leadId
-        ? { ...lead, status: 'Converted', updatedAt: order.createdAt }
-        : lead))
-    }
+    const savedLead = toSalesLead(result.lead)
+    setSalesLeads(previous => [savedLead, ...previous.filter(lead => lead.id !== savedLead.id)])
     workbookLastRefreshAt.current = Date.now()
     return order.reservedQuantity
   }
@@ -1721,7 +1718,7 @@ function ModuleView(props: {
   addSalesLead: (lead: Omit<SalesLeadImportRow, 'assignedUserId'> & { assignedUserId: string }) => Promise<void>
   assignSalesLead: (leadId: string, assignedUserId: string) => Promise<void>
   updateSalesLead: (input: { leadId: string; status: SalesLeadStatus; activityType: SalesActivityType; outcome: string; notes: string; nextFollowUp: string }) => Promise<void>
-  createSalesOrder: (input: { leadId: string; customerName: string; sku: string; productName: string; quantity: number; unitPrice: number; notes: string; salesChannel: 'DIRECT' | 'INDIAMART'; indiaMartListingId?: string }) => Promise<number>
+  createSalesOrder: (input: { leadId: string; customerName: string; customerPhone: string; sku: string; productName: string; quantity: number; unitPrice: number; notes: string; salesChannel: 'DIRECT' | 'INDIAMART'; indiaMartListingId?: string }) => Promise<number>
   previewIndiaMartCatalog: () => Promise<IndiaMartCatalogCandidate[]>
   saveIndiaMartListings: (listings: IndiaMartListing[]) => Promise<IndiaMartListing[]>
   cancelSalesOrder: (orderId: string) => Promise<void>
