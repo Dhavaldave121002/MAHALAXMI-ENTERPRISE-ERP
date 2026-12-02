@@ -3,6 +3,9 @@
   "buildCommand": "npm run build",
   "outputDirectory": "dist",
   "functions": {
+    "api/auth.ts": {
+      "maxDuration": 45
+    },
     "api/erp.ts": {
       "maxDuration": 75
     }

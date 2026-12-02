@@ -87,6 +87,7 @@ let workbookDataCache: { data: WorkbookData; expiresAt: number } | null = null
 let workbookDataRequest: Promise<WorkbookData> | null = null
 let workbookDataGeneration = 0
 const USER_LIST_CACHE_MS = 30_000
+const USER_LIST_REQUEST_TIMEOUT_MS = 30_000
 const USER_LIST_MUTATION_ACTIONS = new Set([
   'appendUser', 'createInitialAdmin', 'resetErpData', 'setUserActive', 'setUserManager', 'setUserPassword',
 ])
@@ -279,7 +280,7 @@ export async function listUsers() {
   const request = callAppsScript<{ users: Record<string, unknown>[] }>(
     'getUsers',
     {},
-    12_000,
+    USER_LIST_REQUEST_TIMEOUT_MS,
     'Account verification timed out. Check the connection and retry.',
   ).then(result => {
     if (!result || !Array.isArray(result.users)) throw new ApiError(503, 'Apps Script returned an invalid user list.')
