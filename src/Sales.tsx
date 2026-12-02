@@ -433,6 +433,20 @@ function normalizedListingName(value: string) {
   return value.trim().toLowerCase().replace(/\s+/g, ' ')
 }
 
+function activeProductSkusByName(products: Array<{ sku: string; name: string; status: string }>) {
+  const skusByName = new Map<string, string>()
+  const ambiguousNames = new Set<string>()
+  for (const product of products) {
+    if (product.status !== 'Active' || !product.sku.trim()) continue
+    const name = normalizedListingName(product.name)
+    if (!name) continue
+    if (skusByName.has(name)) ambiguousNames.add(name)
+    else skusByName.set(name, product.sku)
+  }
+  for (const name of ambiguousNames) skusByName.delete(name)
+  return skusByName
+}
+
 export function IndiaMartView(props: {
   role: SalesRole
   listings: IndiaMartListing[]
@@ -462,6 +476,7 @@ export function IndiaMartView(props: {
       ['IndiaMART listing import instructions'],
       ['Required: Product Name. Use Status=Draft while reviewing new listings.'],
       ['Optional: IndiaMART SKU, ERP SKU, Listing Inventory, Listing Price (INR), Unit Cost (INR), Product URL, Image URL, Listing ID. Assign an ERP SKU to place orders in this ERP.'],
+      ['If ERP SKU is blank, imports map it only when the product name exactly matches one active ERP product; ambiguous or unmatched names stay unmapped.'],
       ['Product URL must use https://www.mahalaxmienterprise.in.net; Image URL, if provided, must use imimg.com.'],
       ['Listing Inventory is a separate IndiaMART quantity; it never changes actual ERP stock. The bulk action sets it to 10,000.'],
       ['After importing, review the rows and click Save listing changes. Active listings require a unique IndiaMART SKU, positive price, and positive listing inventory. ERP SKU mapping is required to book orders and reserve finished-goods stock.'],
@@ -486,8 +501,10 @@ export function IndiaMartView(props: {
       const next = new Map(draftListings.map(listing => [listing.id.toLowerCase(), listing]))
       const bySku = new Map(draftListings.filter(listing => listing.listingSku).map(listing => [listing.listingSku.toLowerCase(), listing]))
       const byName = new Map(draftListings.map(listing => [normalizedListingName(listing.productName), listing]))
+      const productSkusByName = activeProductSkusByName(products)
       const importedIds = new Set<string>()
       let merged = 0
+      let autoMapped = 0
       const imported: IndiaMartListing[] = []
 
       for (const [index, row] of rows.entries()) {
@@ -537,6 +554,8 @@ export function IndiaMartView(props: {
         const listingInventory = parseListingInventory(inventoryValue, rowNumber)
         const matched = (suppliedId && next.get(suppliedId.toLowerCase())) ||
           (listingSku ? bySku.get(listingSku.toLowerCase()) : byName.get(normalizedListingName(productName)))
+        const autoMappedSku = productSkusByName.get(normalizedListingName(productName)) || ''
+        if (!productSku && !matched?.productSku && autoMappedSku) autoMapped += 1
         const id = suppliedId || matched?.id || await importedListingId(productName, listingSku, sourceUrl)
         const idKey = id.toLowerCase()
         if (importedIds.has(idKey)) throw new Error(`Row ${rowNumber} duplicates a Listing ID in this file.`)
@@ -550,7 +569,7 @@ export function IndiaMartView(props: {
           id,
           productName,
           listingSku: listingSku || matched?.listingSku || '',
-          productSku: productSku || matched?.productSku || '',
+          productSku: productSku || matched?.productSku || autoMappedSku,
           listingInventory: listingInventory ?? matched?.listingInventory ?? null,
           listedPrice: listedPrice ?? matched?.listedPrice ?? null,
           unitCost: unitCost ?? matched?.unitCost ?? null,
@@ -567,7 +586,7 @@ export function IndiaMartView(props: {
 
       if (next.size > 1000) throw new Error('The combined IndiaMART catalog cannot exceed 1,000 listings.')
       setDraftListings([...next.values()])
-      setMessage(`${imported.length} Excel rows loaded; ${merged} matched existing listings. Review changes, then click Save listing changes.`)
+      setMessage(`${imported.length} Excel rows loaded; ${merged} matched existing listings; ${autoMapped} mapped to active ERP products by exact name. Review changes, then click Save listing changes.`)
     } catch (error) {
       setMessage(error instanceof Error ? error.message : 'IndiaMART listing workbook could not be imported.')
     } finally {
@@ -581,18 +600,30 @@ export function IndiaMartView(props: {
     try {
       const candidates = await previewCatalog()
       const currentById = new Map(draftListings.map(listing => [listing.id, listing]))
+      const productSkusByName = activeProductSkusByName(products)
+      let autoMapped = 0
       const refreshed = candidates.map(candidate => {
         const existing = currentById.get(candidate.id)
         if (existing) {
-          return { ...existing, productName: candidate.productName, sourceUrl: candidate.sourceUrl, imageUrl: candidate.imageUrl }
+          const autoMappedSku = productSkusByName.get(normalizedListingName(candidate.productName)) || ''
+          if (!existing.productSku && autoMappedSku) autoMapped += 1
+          return {
+            ...existing,
+            productName: candidate.productName,
+            sourceUrl: candidate.sourceUrl,
+            imageUrl: candidate.imageUrl,
+            productSku: existing.productSku || autoMappedSku,
+          }
         }
+        const autoMappedSku = productSkusByName.get(normalizedListingName(candidate.productName)) || ''
+        if (autoMappedSku) autoMapped += 1
         return {
           id: candidate.id,
           productName: candidate.productName,
           sourceUrl: candidate.sourceUrl,
           imageUrl: candidate.imageUrl,
           listingSku: `IM-${candidate.id.slice(-8)}`,
-          productSku: '',
+          productSku: autoMappedSku,
           listingInventory: null,
           listedPrice: candidate.suggestedPrice,
           unitCost: null,
@@ -602,7 +633,7 @@ export function IndiaMartView(props: {
       })
       const importedIds = new Set(refreshed.map(listing => listing.id))
       setDraftListings([...refreshed, ...draftListings.filter(listing => !importedIds.has(listing.id))])
-      setMessage(`${candidates.length} storefront products loaded for review. New listings remain Draft until an Admin assigns a unique IndiaMART SKU and activates them.`)
+      setMessage(`${candidates.length} storefront products loaded; ${autoMapped} mapped to active ERP products by exact name. Review mappings and assign any missing IndiaMART SKUs before activation.`)
     } catch (error) {
       setMessage(error instanceof Error ? error.message : 'The IndiaMART catalog could not be loaded.')
     } finally {
@@ -626,6 +657,24 @@ export function IndiaMartView(props: {
     } finally {
       setBusy(false)
     }
+  }
+
+  const autoMapListings = () => {
+    const productSkusByName = activeProductSkusByName(products)
+    let mappedCount = 0
+    const updatedListings = draftListings.map(listing => {
+      if (listing.productSku.trim()) return listing
+      const productSku = productSkusByName.get(normalizedListingName(listing.productName))
+      if (!productSku) return listing
+      mappedCount += 1
+      return { ...listing, productSku }
+    })
+    if (!mappedCount) {
+      setMessage('No unmapped listings have a unique exact-name match to an active ERP product.')
+      return
+    }
+    setDraftListings(updatedListings)
+    setMessage(`${mappedCount} listings mapped by exact product name. Review the mappings, then click Save listing changes.`)
   }
 
   const setBulkListingInventoryAndActivate = async () => {
@@ -700,6 +749,7 @@ export function IndiaMartView(props: {
           <label className="secondary sales-upload-button"><Upload size={16} /> Import Excel / CSV<input type="file" accept=".xlsx,.xls,.csv" disabled={busy} onChange={event => { void importListingsFile(event.target.files?.[0]); event.currentTarget.value = '' }} /></label>
           <button className="secondary" disabled={busy} onClick={downloadTemplate}><Download size={16} /> Template</button>
           <button className="secondary" disabled={busy} onClick={() => void importCatalog()}><RefreshCw size={16} /> Preview website catalog</button>
+          <button className="secondary" disabled={busy || !draftListings.some(listing => !listing.productSku.trim())} onClick={autoMapListings}>Auto-map exact names</button>
           <button className="secondary" disabled={busy || !draftListings.length} onClick={() => void setBulkListingInventoryAndActivate()}>Set 10,000 &amp; activate listings</button>
           <button className="primary" disabled={busy || !canSave} onClick={() => void persistListings()}><Save size={16} /> Save listing changes</button>
         </div>}
