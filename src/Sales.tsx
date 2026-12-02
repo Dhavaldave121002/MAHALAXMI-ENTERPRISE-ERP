@@ -1437,7 +1437,7 @@ export function SalesOrdersView(props: {
             setSelectedSku('')
             setSelectedIndiaMartListingId('')
             setUnitPrice('')
-          }}><option value="DIRECT">Direct sales</option><option value="INDIAMART">IndiaMART</option></select></label>
+          }}><option value="INDIAMART">IndiaMART</option><option value="DIRECT">Direct sales</option></select></label>
           <label>Customer / lead<select name="leadId" required value={customerSelection} onChange={event => setCustomerSelection(event.target.value)}><option value="">Choose assigned lead</option>{assignedLeads.map(lead => <option key={lead.id} value={lead.id}>{lead.name} · {lead.phone}</option>)}<option value="__custom_customer__">Enter a one-time customer name</option></select></label>
           {customerSelection === '__custom_customer__' && <>
             <label>Customer name<input name="customerName" required maxLength={180} placeholder="Enter customer name" /></label>
