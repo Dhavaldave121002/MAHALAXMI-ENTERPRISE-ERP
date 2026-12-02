@@ -2032,18 +2032,21 @@ function ModuleView(props: {
       if (!/\.xlsx$/i.test(file.name)) throw new Error('Choose the combined .xlsx marketplace import workbook.')
       const XLSX = await loadXlsx()
       const workbook = XLSX.read(await file.arrayBuffer())
-      const readSheet = (name: string, requiredHeaders: string[]) => {
+      const readSheet = (name: string, requiredHeaders: string[], allowEmpty = false) => {
         const sheet = workbook.Sheets[name]
         if (!sheet) throw new Error(`The workbook is missing the ${name} sheet.`)
         const rows = XLSX.utils.sheet_to_json<Record<string, unknown>>(sheet, { defval: '' })
-        if (!rows.length) throw new Error(`The ${name} sheet is empty.`)
-        const missing = requiredHeaders.filter(header => !Object.prototype.hasOwnProperty.call(rows[0], header))
+        if (!rows.length && !allowEmpty) throw new Error(`The ${name} sheet is empty.`)
+        const headers = rows.length
+          ? Object.keys(rows[0])
+          : (XLSX.utils.sheet_to_json<unknown[]>(sheet, { header: 1, range: 0 })[0] || []).map(String)
+        const missing = requiredHeaders.filter(header => !headers.includes(header))
         if (missing.length) throw new Error(`${name} is missing columns: ${missing.join(', ')}.`)
         return rows
       }
       const products = readSheet('Products_Import', ['Internal Product ID', 'Master SKU', 'Product Title'])
-      const variants = readSheet('SKU_Variants_Import', ['Variant ID', 'Master SKU', 'Variant SKU'])
-      const listings = readSheet('Marketplace_Listings_Import', ['Listing ID', 'Platform', 'Platform SKU', 'Product SKU', 'Master SKU', 'Product Name'])
+      const variants = readSheet('SKU_Variants_Import', ['Variant ID', 'Master SKU', 'Variant SKU'], true)
+      const listings = readSheet('Marketplace_Listings_Import', ['Listing ID', 'Platform', 'Platform SKU', 'Product SKU', 'Master SKU', 'Product Name'], true)
       const inventorySheet = workbook.Sheets.Finished_Goods_Import
       const finishedGoods = inventorySheet
         ? XLSX.utils.sheet_to_json<Record<string, unknown>>(inventorySheet, { defval: '' })
@@ -3463,32 +3466,37 @@ function ModuleView(props: {
             Workbook platforms: {Object.entries(importPlatformCounts || {}).map(([platform, count]) => `${platform} ${count}`).join(' · ')}.
             {' '}Workbook issues flagged: {marketplaceImportPreview.issues.length}.
           </p>
-          <fieldset className="marketplace-import-platforms" disabled={marketplaceImportBusy}>
-            <legend>Select platform listings to import</legend>
-            <div className="marketplace-import-platform-actions">
-              <button type="button" className="text-button" onClick={() => setSelectedImportPlatforms(Object.keys(importPlatformCounts || {}))}>Select all</button>
-              <button type="button" className="text-button" onClick={() => setSelectedImportPlatforms([])}>Clear selection</button>
-            </div>
-            <div className="marketplace-import-platform-options">
-              {Object.entries(importPlatformCounts || {}).map(([platform, count]) => (
-                <label key={platform}>
-                  <input
-                    type="checkbox"
-                    checked={selectedImportPlatforms.includes(platform)}
-                    onChange={event => setSelectedImportPlatforms(current =>
-                      event.target.checked
-                        ? [...current, platform]
-                        : current.filter(item => item !== platform)
-                    )}
-                  />
-                  <span>{platform}</span>
-                  <small>{count} listings</small>
-                </label>
-              ))}
-            </div>
-          </fieldset>
-          <p className="local-storage-note">Only checked-platform listings are imported now. Product masters, variants, and shared opening-stock rows stay in the batch so imports can be done in stages without breaking shared SKU links or stock. You can import the remaining platforms later from this same workbook.</p>
+          {Object.keys(importPlatformCounts || {}).length > 0
+            ? <>
+                <fieldset className="marketplace-import-platforms" disabled={marketplaceImportBusy}>
+                  <legend>Select platform listings to import</legend>
+                  <div className="marketplace-import-platform-actions">
+                    <button type="button" className="text-button" onClick={() => setSelectedImportPlatforms(Object.keys(importPlatformCounts || {}))}>Select all</button>
+                    <button type="button" className="text-button" onClick={() => setSelectedImportPlatforms([])}>Clear selection</button>
+                  </div>
+                  <div className="marketplace-import-platform-options">
+                    {Object.entries(importPlatformCounts || {}).map(([platform, count]) => (
+                      <label key={platform}>
+                        <input
+                          type="checkbox"
+                          checked={selectedImportPlatforms.includes(platform)}
+                          onChange={event => setSelectedImportPlatforms(current =>
+                            event.target.checked
+                              ? [...current, platform]
+                              : current.filter(item => item !== platform)
+                          )}
+                        />
+                        <span>{platform}</span>
+                        <small>{count} listings</small>
+                      </label>
+                    ))}
+                  </div>
+                </fieldset>
+                <p className="local-storage-note">Only checked-platform listings are imported now. Product masters, variants, and shared opening-stock rows stay in the batch so imports can be done in stages without breaking shared SKU links or stock. You can import the remaining platforms later from this same workbook.</p>
+              </>
+            : <p className="local-storage-note">This is a product-only import. No variants, marketplace listings, or opening-stock rows will be added.</p>}
           <p className="local-storage-note">Matching products, variants, and listings are updated only when imported values differ; blank cells never erase saved values. Optional opening-stock rows are added only for SKUs without an existing stock record or ledger history, and create an opening movement. A product SKU change matches by product ID, then by a unique exact title, and updates linked current records while leaving historical stock and production logs unchanged. Unchanged rows are preserved, and nothing is deleted. A Drive backup is created before changes.</p>
+          <p className="local-storage-note">Verify generated product SKUs before confirming: an exact-title match can update an existing product’s SKU and linked current stock.</p>
           {marketplaceImportPreview.issues.length > 0 && <details className="marketplace-import-issues">
             <summary>Review {marketplaceImportPreview.issues.length} source issues</summary>
             <ul>{marketplaceImportPreview.issues.slice(0, 20).map((issue, index) => (
@@ -3498,10 +3506,10 @@ function ModuleView(props: {
             ))}</ul>
             {marketplaceImportPreview.issues.length > 20 && <span>Only the first 20 issues are shown.</span>}
           </details>}
-          <button className="primary wide" type="button" disabled={marketplaceImportBusy || selectedMarketplaceImportListings.length === 0} onClick={() => void applyMarketplaceImport()}>
+          <button className="primary wide" type="button" disabled={marketplaceImportBusy} onClick={() => void applyMarketplaceImport()}>
             {marketplaceImportBusy ? 'Importing…' : selectedMarketplaceImportListings.length
               ? `Back up and import ${selectedMarketplaceImportListings.length} selected listings and ${marketplaceImportPreview.finishedGoods.length} opening-stock rows`
-              : 'Select at least one platform to import'}
+              : `Back up and import ${marketplaceImportPreview.products.length} product masters, ${marketplaceImportPreview.variants.length} variants and ${marketplaceImportPreview.finishedGoods.length} opening-stock rows`}
           </button>
         </div>}
         {marketplaceImportResult && <div className="panel marketplace-import-panel">

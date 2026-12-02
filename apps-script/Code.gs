@@ -5847,10 +5847,10 @@
 
       function importMarketplaceWorkbook_(spreadsheet, payload) {
         return withWriteLock_(function () {
-          function rowsFor(key, label, maximum) {
+          function rowsFor(key, label, maximum, allowEmpty) {
             const rows = payload[key]
-            if (!Array.isArray(rows) || rows.length < 1 || rows.length > maximum) {
-              throw apiError_(400, label + ' must contain between 1 and ' + maximum + ' rows.')
+            if (!Array.isArray(rows) || (!allowEmpty && rows.length < 1) || rows.length > maximum) {
+              throw apiError_(400, label + ' must contain ' + (allowEmpty ? 'no more than ' : 'between 1 and ') + maximum + ' rows.')
             }
             return rows.map(function (row, index) {
               if (!row || typeof row !== 'object' || Array.isArray(row)) {
@@ -5957,8 +5957,8 @@
           }
 
           const inputProducts = rowsFor('products', 'Products', 5000)
-          const inputVariants = rowsFor('variants', 'SKU variants', 10000)
-          const inputListings = rowsFor('listings', 'Marketplace listings', 10000)
+          const inputVariants = rowsFor('variants', 'SKU variants', 10000, true)
+          const inputListings = rowsFor('listings', 'Marketplace listings', 10000, true)
           const inputFinishedGoods = payload.finishedGoods === undefined ? [] : payload.finishedGoods
           if (!Array.isArray(inputFinishedGoods) || inputFinishedGoods.length > 5000) {
             throw apiError_(400, 'Finished-goods opening stock must contain no more than 5000 rows.')

@@ -1199,10 +1199,10 @@ async function addMarketplaceListing(data: WorkbookData, user: PublicUser, body:
   return listing
 }
 
-function marketplaceImportRows(body: Record<string, unknown>, key: string, requiredHeaders: string[], maxRows: number) {
+function marketplaceImportRows(body: Record<string, unknown>, key: string, requiredHeaders: string[], maxRows: number, allowEmpty = false) {
   const value = body[key]
-  if (!Array.isArray(value) || value.length === 0 || value.length > maxRows) {
-    throw new ApiError(400, `${key} must contain between 1 and ${maxRows} rows.`)
+  if (!Array.isArray(value) || (!allowEmpty && value.length === 0) || value.length > maxRows) {
+    throw new ApiError(400, `${key} must contain ${allowEmpty ? 'no more than' : 'between 1 and'} ${maxRows} rows.`)
   }
   return value.map((row, index) => {
     if (!row || typeof row !== 'object' || Array.isArray(row)) {
@@ -1219,8 +1219,8 @@ function marketplaceImportRows(body: Record<string, unknown>, key: string, requi
 
 async function importMarketplaceWorkbook(user: PublicUser, body: Record<string, unknown>) {
   const products = marketplaceImportRows(body, 'products', ['Internal Product ID', 'Master SKU', 'Product Title'], 5000)
-  const variants = marketplaceImportRows(body, 'variants', ['Variant ID', 'Master SKU', 'Variant SKU'], 10000)
-  const listings = marketplaceImportRows(body, 'listings', ['Listing ID', 'Platform', 'Platform SKU', 'Product SKU', 'Master SKU', 'Product Name'], 10000)
+  const variants = marketplaceImportRows(body, 'variants', ['Variant ID', 'Master SKU', 'Variant SKU'], 10000, true)
+  const listings = marketplaceImportRows(body, 'listings', ['Listing ID', 'Platform', 'Platform SKU', 'Product SKU', 'Master SKU', 'Product Name'], 10000, true)
   let finishedGoods: Record<string, unknown>[] = []
   if (body.finishedGoods !== undefined) {
     if (!Array.isArray(body.finishedGoods)) throw new ApiError(400, 'finishedGoods must be an array.')
