@@ -3237,12 +3237,20 @@
             listingProductName = String(listing['Product Name'] || '').trim()
             unitPrice = stockNumber_(listing['Listed Price'], 'IndiaMART listed price')
             unitCost = stockNumber_(listing['Unit Cost'], 'IndiaMART unit cost')
-            if (!sku || !indiaMartSku || !listingProductName || unitPrice <= 0 || unitCost < 0) {
-              throw apiError_(409, 'This IndiaMART listing is missing its mapped SKU, price, or cost.')
+            if (!sku) {
+              throw apiError_(409, 'This IndiaMART listing needs an ERP product/stock SKU mapping before it can be booked. Ask the Super Admin to map it to an active ERP product.')
+            }
+            if (!indiaMartSku || !listingProductName || unitPrice <= 0 || unitCost < 0) {
+              throw apiError_(409, 'This IndiaMART listing is missing its IndiaMART SKU, product name, or listed price.')
             }
           }
           const catalogProductName = findCatalogProductName_(spreadsheet, sku)
-          if (!catalogProductName) throw apiError_(404, 'Choose an active SKU from the product catalog.')
+          if (!catalogProductName) {
+            if (salesChannel === 'INDIAMART') {
+              throw apiError_(409, 'This IndiaMART listing must be mapped to an active ERP product/stock SKU before it can be booked. Ask the Super Admin to update the mapping.')
+            }
+            throw apiError_(404, 'Choose an active SKU from the product catalog.')
+          }
           if (salesChannel === 'DIRECT') {
             const isAssignedToIndiaMart = readSheetRecords_(spreadsheet, 'Marketplace_Listings').some(function (row) {
               return String(row.Platform || '').trim().toLowerCase() === 'indiamart' &&
@@ -3276,8 +3284,24 @@
           const movementSheet = ensureStockSheet_(spreadsheet, 'Stock_Movement', ERP_STOCK_MOVEMENT_HEADERS, backupState)
           const orderSheet = ensureStockSheet_(spreadsheet, 'Sales_Orders', ERP_SALES_ORDER_HEADERS, backupState)
           const stockRowNumber = findStockRow_(stockSheet.sheet, stockSheet.headers, 'Product SKU', sku)
-          if (!stockRowNumber) throw apiError_(409, 'This SKU has no finished-goods stock record.')
-          const item = readStockRow_(stockSheet.sheet, stockSheet.headers, stockRowNumber)
+          const item = stockRowNumber
+            ? readStockRow_(stockSheet.sheet, stockSheet.headers, stockRowNumber)
+            : {
+              'Product SKU': sku,
+              'Product Name': catalogProductName,
+              'Opening Stock': 0,
+              'Production Received': 0,
+              'Quality Approved': 0,
+              Rejected: 0,
+              'Reserved Stock': 0,
+              'Available Stock': 0,
+              'Dispatched Stock': 0,
+              'Returned Stock': 0,
+              'Damaged Stock': 0,
+              'Adjustment In': 0,
+              'Adjustment Out': 0,
+              Status: 'Active',
+            }
           if (String(item.Status || 'Active').toLowerCase() === 'archived') throw apiError_(409, 'This product is archived.')
           const opening = finishedAvailableStock_(item)
           const reservedQuantity = Math.min(quantity, Math.max(0, opening))
@@ -3310,7 +3334,8 @@
           item['Available Stock'] = finishedAvailableStock_(item)
           item['Last Updated'] = now
           createBackupOnce_(spreadsheet, backupState)
-          updateStockRow_(stockSheet.sheet, stockSheet.headers, stockRowNumber, item)
+          if (stockRowNumber) updateStockRow_(stockSheet.sheet, stockSheet.headers, stockRowNumber, item)
+          else appendStockRow_(stockSheet.sheet, stockSheet.headers, item)
           appendStockRow_(orderSheet.sheet, orderSheet.headers, order)
           const movement = reservedQuantity > 0
             ? appendStockMovement_(spreadsheet, stockMovementRecord_({

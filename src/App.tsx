@@ -682,6 +682,11 @@ function toAccountExpense(record: Record<string, unknown>): AccountExpense {
   }
 }
 
+function initializeIndiaMartOrderNotificationReadAt(userId: string) {
+  const key = `erp-indiamart-orders-read-${userId}`
+  if (localStorage.getItem(key) === null) localStorage.setItem(key, String(Date.now()))
+}
+
 export default function App() {
   const isAdminRoute = window.location.pathname === '/admin' || window.location.pathname.startsWith('/admin/')
   const [module, setModule] = useState<Module>('Dashboard')
@@ -714,6 +719,7 @@ export default function App() {
   const [graphicDesignTasks, setGraphicDesignTasks] = useState<GraphicDesignTask[]>([])
   const [activityAuditWarning, setActivityAuditWarning] = useState('')
   const [toast, setToast] = useState('')
+  const [notificationsOpen, setNotificationsOpen] = useState(false)
   const screenRecordingRef = useRef<ScreenRecordingController>(null)
   const fileRef = useRef<HTMLInputElement>(null)
   const [zeroStockInitializationBusy, setZeroStockInitializationBusy] = useState(false)
@@ -750,6 +756,7 @@ export default function App() {
     const request = (async () => {
       const data = await apiFetch<WorkbookSnapshot & { user: UserAccount }>('/api/erp')
       applyWorkbookSnapshot(data)
+      initializeIndiaMartOrderNotificationReadAt(data.user.id)
       setSessionUser(data.user)
     })()
     workbookRefreshInFlight.current = request
@@ -811,6 +818,7 @@ export default function App() {
         if (!statusResponse.ok || !statusData.configured) throw new Error(statusData.error || 'Google Sheets Apps Script is not configured.')
         if (!active) return
         if (statusData.user) {
+          initializeIndiaMartOrderNotificationReadAt(statusData.user.id)
           setSessionUser(statusData.user)
           setModule(landingModuleForRole(statusData.user.role))
           if (statusData.workbook) applyWorkbookSnapshot(statusData.workbook)
@@ -878,10 +886,14 @@ export default function App() {
         })
     }
     refresh()
+    const refreshTimer = ['Super Admin', 'Production Supervisor'].includes(sessionUser.role)
+      ? window.setInterval(refresh, 30_000)
+      : undefined
     window.addEventListener('focus', refresh)
     document.addEventListener('visibilitychange', refresh)
     return () => {
       active = false
+      if (refreshTimer !== undefined) window.clearInterval(refreshTimer)
       window.removeEventListener('focus', refresh)
       document.removeEventListener('visibilitychange', refresh)
     }
@@ -1516,7 +1528,9 @@ export default function App() {
         body: JSON.stringify({ username, password, scope: isAdminRoute ? 'admin' : 'team' }),
       })
       setActivityAuditWarning(result.auditWarning || '')
+      initializeIndiaMartOrderNotificationReadAt(result.user.id)
       setSessionUser(result.user)
+      setNotificationsOpen(false)
       setModule(landingModuleForRole(result.user.role))
     } catch (error) {
       setLoginError(error instanceof Error ? error.message : 'Login failed')
@@ -1536,6 +1550,7 @@ export default function App() {
       const result = await apiFetch<{ ok: boolean; auditWarning?: string }>('/api/auth/logout', { method: 'POST' })
       setActivityAuditWarning(result.auditWarning || '')
       setLoginError(screenRecordingWarning)
+      setNotificationsOpen(false)
       setSessionUser(null)
       setUsers([])
       setModule('Dashboard')
@@ -1600,6 +1615,30 @@ export default function App() {
     'Sales Executive': ['Sales Dashboard', 'Sales Daily Report', 'Leads', 'IndiaMART', 'Orders', 'Daily Tasks', 'Mahalaxmi Saathi', 'Chat', 'Change Password'],
     'Graphic Designer': ['Dashboard', 'Graphic Design', 'Daily Tasks', 'Daily Work Report', 'Mahalaxmi Saathi', 'Chat', 'Change Password'],
   }
+  const canReceiveIndiaMartOrderNotifications = sessionUser.role === 'Super Admin' || sessionUser.role === 'Production Supervisor'
+  const savedNotificationReadAt = Number(localStorage.getItem(`erp-indiamart-orders-read-${sessionUser.id}`))
+  const notificationReadAt = Number.isFinite(savedNotificationReadAt) ? savedNotificationReadAt : 0
+  const indiaMartOrdersForNotifications = canReceiveIndiaMartOrderNotifications
+    ? [...salesOrders]
+      .filter(order => order.salesChannel === 'INDIAMART')
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+    : []
+  const indiaMartOrderNotifications = indiaMartOrdersForNotifications.slice(0, 10)
+  const unreadIndiaMartOrderCount = indiaMartOrdersForNotifications
+    .filter(order => Date.parse(order.createdAt) > notificationReadAt)
+    .length
+
+  const toggleNotifications = () => {
+    const latestOrderAt = indiaMartOrderNotifications.reduce((latest, order) => {
+      const createdAt = Date.parse(order.createdAt)
+      return Number.isFinite(createdAt) ? Math.max(latest, createdAt) : latest
+    }, notificationReadAt)
+    if (latestOrderAt > notificationReadAt) {
+      localStorage.setItem(`erp-indiamart-orders-read-${sessionUser.id}`, String(latestOrderAt))
+    }
+    setNotificationsOpen(open => !open)
+  }
+
   return (
     <div className={sidebarOpen ? 'app-shell' : 'app-shell sidebar-collapsed'}>
       <aside className={sidebarOpen ? 'sidebar' : 'sidebar collapsed'}>
@@ -1651,7 +1690,27 @@ export default function App() {
               )) : <div className="global-search-empty">No matching product or marketplace SKU</div>}
             </div>}
           </div>
-          <div className="top-actions"><button className="icon-button" title="Notifications"><Bell size={19} /><i /></button><div className="date-chip"><span>{new Intl.DateTimeFormat('en-IN', { hour: '2-digit', minute: '2-digit', hour12: true, timeZone: 'Asia/Kolkata' }).format(clock)} IST</span><strong>{new Intl.DateTimeFormat('en-IN', { day: '2-digit', month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata' }).format(clock)}</strong></div><button className="icon-button" onClick={logout} title="Log out"><LogOut size={18} /></button></div>
+          <div className="top-actions">
+            {canReceiveIndiaMartOrderNotifications && <div className="notification-wrap">
+              <button className="icon-button notification-button" type="button" title="Notifications" aria-label={`Notifications${unreadIndiaMartOrderCount ? `, ${unreadIndiaMartOrderCount} unread IndiaMART orders` : ''}`} aria-expanded={notificationsOpen} onClick={toggleNotifications}>
+                <Bell size={19} />
+                {unreadIndiaMartOrderCount > 0 && <span className="notification-badge">{unreadIndiaMartOrderCount > 99 ? '99+' : unreadIndiaMartOrderCount}</span>}
+              </button>
+              {notificationsOpen && <section className="notification-panel" aria-label="IndiaMART order notifications">
+                <div className="notification-panel-heading"><strong>IndiaMART orders</strong><span>{unreadIndiaMartOrderCount} unread</span></div>
+                {indiaMartOrderNotifications.length
+                  ? <ul>{indiaMartOrderNotifications.map(order => <li key={order.id}>
+                    <strong>{order.customerName || 'Customer'} · {order.quantity} units</strong>
+                    <span>{order.listingSku || order.sku} · {order.productName}</span>
+                    <small>{Number.isFinite(Date.parse(order.createdAt)) ? new Intl.DateTimeFormat('en-IN', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Kolkata' }).format(new Date(order.createdAt)) : order.createdAt}</small>
+                  </li>)}</ul>
+                  : <p className="notification-empty">No IndiaMART orders yet.</p>}
+                <button className="notification-view-all" type="button" onClick={() => { setModule('Orders'); setNotificationsOpen(false) }}>View all orders</button>
+              </section>}
+            </div>}
+            <div className="date-chip"><span>{new Intl.DateTimeFormat('en-IN', { hour: '2-digit', minute: '2-digit', hour12: true, timeZone: 'Asia/Kolkata' }).format(clock)} IST</span><strong>{new Intl.DateTimeFormat('en-IN', { day: '2-digit', month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata' }).format(clock)}</strong></div>
+            <button className="icon-button" onClick={logout} title="Log out"><LogOut size={18} /></button>
+          </div>
         </header>
 
         <div className="content">
@@ -2198,6 +2257,7 @@ function ModuleView(props: {
     return <Suspense fallback={<div className="panel empty-state">Loading IndiaMART…</div>}><IndiaMartView
       role={salesRole}
       listings={indiaMartListings}
+      products={products}
       previewCatalog={previewIndiaMartCatalog}
       saveListings={saveIndiaMartListings}
     /></Suspense>

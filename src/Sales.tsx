@@ -200,7 +200,10 @@ export function SalesDailyReportView(props: {
         <div className="panel-heading">
           <div><h2>Daily sales report</h2><p>{role === 'Sales Executive' ? currentUser.name : 'All Sales Executives'} · {dailyReportDate}</p></div>
           <div className="sales-daily-controls">
-            <label>Report date<input type="date" value={dailyReportDate} onChange={event => setDailyReportDate(event.target.value)} /></label>
+            <label>Report date<input type="date" max={today} value={dailyReportDate} onChange={event => {
+              const date = event.target.value
+              if (!date || date <= today) setDailyReportDate(date)
+            }} /></label>
             <button className="secondary" disabled={!dailyReportDate} onClick={exportDailyReport}><Download size={16} /> Export daily report</button>
           </div>
         </div>
@@ -433,10 +436,11 @@ function normalizedListingName(value: string) {
 export function IndiaMartView(props: {
   role: SalesRole
   listings: IndiaMartListing[]
+  products: Array<{ sku: string; name: string; status: string }>
   previewCatalog: () => Promise<IndiaMartCatalogCandidate[]>
   saveListings: (listings: IndiaMartListing[]) => Promise<IndiaMartListing[]>
 }) {
-  const { role, listings: savedListings, previewCatalog, saveListings } = props
+  const { role, listings: savedListings, products, previewCatalog, saveListings } = props
   const [draftListings, setDraftListings] = useState(savedListings)
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState('')
@@ -457,10 +461,10 @@ export function IndiaMartView(props: {
     XLSX.utils.book_append_sheet(workbook, XLSX.utils.aoa_to_sheet([
       ['IndiaMART listing import instructions'],
       ['Required: Product Name. Use Status=Draft while reviewing new listings.'],
-      ['Optional: IndiaMART SKU, ERP SKU, Listing Inventory, Listing Price (INR), Unit Cost (INR), Product URL, Image URL, Listing ID. ERP SKU is not required for IndiaMART listings.'],
+      ['Optional: IndiaMART SKU, ERP SKU, Listing Inventory, Listing Price (INR), Unit Cost (INR), Product URL, Image URL, Listing ID. Assign an ERP SKU to place orders in this ERP.'],
       ['Product URL must use https://www.mahalaxmienterprise.in.net; Image URL, if provided, must use imimg.com.'],
       ['Listing Inventory is a separate IndiaMART quantity; it never changes actual ERP stock. The bulk action sets it to 10,000.'],
-      ['After importing, review the rows and click Save listing changes. Active listings require a unique IndiaMART SKU, positive price, and positive listing inventory. Unit cost is optional and is used only for gross-profit reporting.'],
+      ['After importing, review the rows and click Save listing changes. Active listings require a unique IndiaMART SKU, positive price, and positive listing inventory. ERP SKU mapping is required to book orders and reserve finished-goods stock.'],
     ]), 'Instructions')
     XLSX.writeFile(workbook, 'Mahalaxmi-IndiaMART-Listings-Template.xlsx')
   }
@@ -691,7 +695,7 @@ export function IndiaMartView(props: {
   return (
     <section>
       <div className="page-heading">
-        <div><p>SALES CHANNEL</p><h1>IndiaMART</h1><span className="dashboard-description">Manage IndiaMART-only SKUs, listing quantity, price, and status. ERP SKU mapping is optional.</span></div>
+        <div><p>SALES CHANNEL</p><h1>IndiaMART</h1><span className="dashboard-description">Manage IndiaMART listing SKUs and map each listing to its ERP product so sales orders can reserve the right stock.</span></div>
         {canEdit && <div className="heading-actions">
           <label className="secondary sales-upload-button"><Upload size={16} /> Import Excel / CSV<input type="file" accept=".xlsx,.xls,.csv" disabled={busy} onChange={event => { void importListingsFile(event.target.files?.[0]); event.currentTarget.value = '' }} /></label>
           <button className="secondary" disabled={busy} onClick={downloadTemplate}><Download size={16} /> Template</button>
@@ -701,17 +705,24 @@ export function IndiaMartView(props: {
         </div>}
       </div>
       {message && <p className="sales-message" role="status">{message}</p>}
-      {canEdit && <p className="sales-readonly-note">IndiaMART SKUs and listing inventory are separate from ERP stock and other sales channels. The bulk action sets each listing quantity to 10,000.</p>}
+      {canEdit && <p className="sales-readonly-note">Map each listing to an active ERP product before booking it in Orders. Listing inventory is separate from ERP stock; the bulk action sets the listing quantity to 10,000, not actual stock.</p>}
       {!canEdit && <div className="stats-grid sales-stats">
         <article className="stat-card"><div className="stat-icon blue"><Store size={20} /></div><div className="stat-body"><span>Active IndiaMART listings</span><strong>{activeListings.length.toLocaleString('en-IN')}</strong><small>Admin-managed products</small></div></article>
         <article className="stat-card"><div className="stat-icon green"><Boxes size={20} /></div><div className="stat-body"><span>IndiaMART listing inventory</span><strong>{activeListings.reduce((total, listing) => total + (listing.listingInventory || 0), 0).toLocaleString('en-IN')}</strong><small>Separate from ERP stock</small></div></article>
       </div>}
       {draftListings.length ? <div className="table-card entries-table india-mart-table"><table>
-        <thead><tr><th>Storefront product</th><th>IndiaMART SKU</th><th>IndiaMART listing inventory</th><th>Listing price (INR)</th>{canEdit && <th>Unit cost (INR)</th>}<th>Status</th></tr></thead>
+        <thead><tr><th>Storefront product</th><th>IndiaMART SKU</th><th>ERP product / stock SKU</th><th>IndiaMART listing inventory</th><th>Listing price (INR)</th>{canEdit && <th>Unit cost (INR)</th>}<th>Status</th></tr></thead>
         <tbody>{draftListings.map(listing => {
+          const mappedProduct = products.find(product => product.sku.trim().toLowerCase() === listing.productSku.trim().toLowerCase())
           return <tr key={listing.id}>
             <td><div className="india-mart-product">{listing.imageUrl && <img src={listing.imageUrl} alt="" loading="lazy" />}<div><strong>{listing.productName}</strong>{listing.sourceUrl && <small><a href={listing.sourceUrl} target="_blank" rel="noreferrer">Open storefront listing</a></small>}</div></div></td>
             <td>{canEdit ? <input aria-label={`${listing.productName} IndiaMART SKU`} maxLength={100} value={listing.listingSku} onChange={event => updateListing(listing.id, { listingSku: event.target.value })} /> : <code>{listing.listingSku}</code>}</td>
+            <td>{canEdit
+              ? <select aria-label={`${listing.productName} ERP product mapping`} value={mappedProduct?.sku || ''} onChange={event => updateListing(listing.id, { productSku: event.target.value })}>
+                <option value="">Not mapped — choose ERP product</option>
+                {products.filter(product => product.status === 'Active').map(product => <option key={product.sku} value={product.sku}>{product.name} · {product.sku}</option>)}
+              </select>
+              : mappedProduct ? <><code>{mappedProduct.sku}</code><small>{mappedProduct.name}</small></> : <span className="status pending">Not mapped</span>}</td>
             <td>{canEdit
               ? <input aria-label={`${listing.productName} IndiaMART listing inventory`} type="number" min="0" max="1000000" step="1" value={listing.listingInventory ?? ''} onChange={event => updateListing(listing.id, { listingInventory: event.target.value === '' ? null : Number(event.target.value) })} />
               : listing.listingInventory === null ? '—' : listing.listingInventory.toLocaleString('en-IN')}</td>
@@ -1100,26 +1111,40 @@ export function SalesLeadsView(props: {
   const downloadTemplate = async () => {
     const XLSX = await import('xlsx')
     const workbook = XLSX.utils.book_new()
-    XLSX.utils.book_append_sheet(workbook, XLSX.utils.json_to_sheet([{
-      Date: '2026-11-27',
-      'Contact Name': 'Example Customer',
-      Company: 'Example Company',
-      Phone: '+91 9876543210',
-      Location: 'City, State, Country',
-      Email: 'customer@example.com',
-      'Product Interest': 'Product or requirement',
-      Notes: 'Initial enquiry details',
-      'Reference URL': 'https://example.com/lead-details.pdf',
-      'Assigned To': '',
-    }]), 'Leads')
+    const sheet = XLSX.utils.aoa_to_sheet([[
+      'Date',
+      'Contact Name',
+      'Company',
+      'Phone',
+      'Location',
+      'Email',
+      'Product Interest',
+      'Notes',
+      'Reference URL',
+      'Assigned To',
+    ]])
+    sheet['!cols'] = [
+      { wch: 14 }, { wch: 24 }, { wch: 24 }, { wch: 18 }, { wch: 24 },
+      { wch: 30 }, { wch: 28 }, { wch: 36 }, { wch: 40 }, { wch: 24 },
+    ]
+    XLSX.utils.book_append_sheet(workbook, sheet, 'Leads')
+    XLSX.utils.book_append_sheet(workbook, XLSX.utils.aoa_to_sheet([
+      ['Sales lead import instructions'],
+      ['Fill one lead per row under the header row on the Leads sheet. Do not rename or remove the headers.'],
+      ['Required fields: Contact Name and Phone. Phone numbers already in Leads are skipped as duplicates.'],
+      ['Date is optional. Use YYYY-MM-DD or DD/MM/YYYY. Blank dates use today. Past dates are supported.'],
+      ['Assigned To is optional when you choose a default Sales Executive in the import screen. Otherwise use the executive name or username.'],
+      ['Optional fields: Company, Location, Email, Product Interest, Notes, and Reference URL. Reference URL must start with https://.'],
+      ['Save as .xlsx, .xls, or .csv. Import accepts up to 500 lead rows and files up to 5 MB.'],
+    ]), 'Instructions')
     XLSX.writeFile(workbook, 'Mahalaxmi-Enterprise-Sales-Leads-Template.xlsx')
   }
 
   return (
     <section>
-      <div className="page-heading"><div><p>SALES PIPELINE</p><h1>Leads and follow-ups</h1><span className="dashboard-description">Log each call or meeting, record the result, and set the next follow-up date.</span></div>{role === 'Super Admin' && <div className="heading-actions"><label className="secondary sales-upload-button"><Upload size={16} /> Import Excel / CSV<input type="file" accept=".xlsx,.xls,.csv" onChange={event => { void loadFile(event.target.files?.[0]); event.currentTarget.value = '' }} /></label><button className="secondary" onClick={downloadTemplate}><Download size={16} /> Template</button></div>}</div>
+      <div className="page-heading"><div><p>SALES PIPELINE</p><h1>Leads and follow-ups</h1><span className="dashboard-description">Log each call or meeting, record the result, and set the next follow-up date.</span></div>{role === 'Super Admin' && <div className="heading-actions"><label className="secondary sales-upload-button"><Upload size={16} /> Import Excel / CSV<input type="file" accept=".xlsx,.xls,.csv" onChange={event => { void loadFile(event.target.files?.[0]); event.currentTarget.value = '' }} /></label><button className="secondary" onClick={downloadTemplate}><Download size={16} /> Download Excel template</button></div>}</div>
       {role === 'Super Admin' && <section className="panel sales-lead-import">
-        <div className="panel-heading"><div><h2>Import and assign leads</h2><p>Excel/CSV needs Contact Name and Phone; each row can include an HTTPS PDF or form link.</p></div></div>
+        <div className="panel-heading"><div><h2>Import and assign leads</h2><p>Download the template, fill one lead per row, then upload it. Contact Name and Phone are required; past enquiry dates are supported.</p></div></div>
         <div className="sales-import-controls">
           <label>Assign rows without an Assigned To value<select value={defaultUserId} onChange={event => setDefaultUserId(event.target.value)}><option value="">Choose Sales Executive</option>{salesUsers.map(user => <option key={user.id} value={user.id}>{user.name} · {user.username}</option>)}</select></label>
           <span>{fileName || 'Choose a lead workbook to preview'}</span>
@@ -1219,9 +1244,16 @@ export function SalesOrdersView(props: {
   const b2bProducts = activeProducts.filter(product => b2bProductSkus.has(product.sku.toLowerCase()))
   const activeIndiaMartListings = indiaMartListings.filter(listing => listing.status === 'Active')
   const selectedIndiaMartListing = activeIndiaMartListings.find(listing => listing.id === selectedIndiaMartListingId)
+  const productForIndiaMartListing = (listing: IndiaMartListing) => activeProducts.find(product =>
+    product.sku.trim().toLowerCase() === listing.productSku.trim().toLowerCase(),
+  )
   const selectedProduct = salesChannel === 'INDIAMART'
-    ? activeProducts.find(product => product.sku === selectedIndiaMartListing?.productSku)
+    ? selectedIndiaMartListing ? productForIndiaMartListing(selectedIndiaMartListing) : undefined
     : b2bProducts.find(product => product.sku === selectedSku)
+  const orderableIndiaMartListings = activeIndiaMartListings.filter(listing =>
+    Boolean(listing.listingSku && listing.listedPrice !== null && listing.listedPrice > 0 &&
+      productForIndiaMartListing(listing)),
+  )
   const assignedLeads = leads.filter(lead => role !== 'Sales Executive' || lead.status !== 'Lost')
   const sortedOrders = [...orders].sort((a, b) => b.createdAt.localeCompare(a.createdAt))
 
@@ -1285,7 +1317,7 @@ export function SalesOrdersView(props: {
 
   return (
     <section>
-      <div className="page-heading"><div><p>SALES</p><h1>Sales Orders</h1><span className="dashboard-description">B2B bookings show only active SKUs assigned to IndiaMART in Product Catalog. IndiaMART bookings use active IndiaMART listings.</span></div></div>
+      <div className="page-heading"><div><p>SALES</p><h1>Sales Orders</h1><span className="dashboard-description">Use Direct sales for active B2B SKUs. Choose IndiaMART to book from active listings and show their listing SKU and product name.</span></div></div>
       {role === 'Sales Executive' && <form className="panel form-card sales-order-form" onSubmit={submitOrder}>
         <div className="panel-heading"><div><h2>Book an order</h2><p>A new customer with a phone number is added to Leads and linked to this order.</p></div></div>
         <div className="field-grid">
@@ -1302,7 +1334,7 @@ export function SalesOrdersView(props: {
             <label>Customer phone<input name="customerPhone" type="tel" required maxLength={40} placeholder="At least 7 digits" /></label>
           </>}
           {salesChannel === 'DIRECT' && <label>One-time product name (optional)<input name="productName" maxLength={300} placeholder={selectedProduct?.name || 'Enter a name for this order'} /><small className="field-hint">Saved on this order only. Select an active inventory SKU below to reserve stock; this name will not be added to the catalog or listings.</small></label>}
-          <label>{salesChannel === 'INDIAMART' ? 'IndiaMART listing SKU' : 'Product SKU'}<select value={salesChannel === 'INDIAMART' ? selectedIndiaMartListingId : selectedSku} required onChange={event => {
+          <label>{salesChannel === 'INDIAMART' ? 'Choose IndiaMART listing' : 'Product SKU'}<select value={salesChannel === 'INDIAMART' ? selectedIndiaMartListingId : selectedSku} required onChange={event => {
             if (salesChannel === 'INDIAMART') {
               setSelectedIndiaMartListingId(event.target.value)
               setUnitPrice('')
@@ -1313,13 +1345,31 @@ export function SalesOrdersView(props: {
           }}><option value="">{salesChannel === 'INDIAMART' ? 'Choose active IndiaMART listing' : 'Choose active B2B SKU'}</option>
             {salesChannel === 'INDIAMART'
               ? activeIndiaMartListings.map(listing => {
-                  const product = activeProducts.find(item => item.sku === listing.productSku)
-                  return <option key={listing.id} value={listing.id} disabled={!product || !listing.listedPrice}>{listing.productName} · {listing.listingSku} · IndiaMART {listing.listingInventory ?? '—'} · ERP available {product?.stock ?? 0}</option>
+                  const product = productForIndiaMartListing(listing)
+                  const unavailableReason = !product
+                    ? 'ERP mapping required — ask the Super Admin'
+                    : !listing.listingSku
+                      ? 'IndiaMART SKU missing'
+                      : listing.listedPrice === null || listing.listedPrice <= 0
+                        ? 'Price missing'
+                        : ''
+                  const stockLabel = product
+                    ? product.stock === 0
+                      ? 'ERP stock 0 · backorder allowed'
+                      : `ERP stock ${product.stock.toLocaleString('en-IN')}`
+                    : unavailableReason
+                  return <option key={listing.id} value={listing.id} disabled={Boolean(unavailableReason)}>{listing.listingSku || 'SKU missing'} · {listing.productName} · Listing qty {listing.listingInventory?.toLocaleString('en-IN') ?? '—'} · {stockLabel}</option>
                 })
               : b2bProducts.map(product => <option key={product.sku} value={product.sku}>{product.name} · {product.sku} · Available {product.stock}</option>)}
           </select></label>
-          {salesChannel === 'DIRECT' && b2bProducts.length === 0 && <small className="field-hint">No active B2B SKUs are assigned to IndiaMART yet. Ask the Production Supervisor to add the IndiaMART platform assignment in Product Catalog.</small>}
-          {selectedProduct && <div className="sales-stock-note"><span>Available after existing reservations</span><strong>{selectedProduct.stock.toLocaleString('en-IN')} units</strong></div>}
+          {salesChannel === 'INDIAMART' && activeIndiaMartListings.length > 0 && orderableIndiaMartListings.length === 0 && <small className="field-hint">These listings need an ERP product mapping before they can be booked. Ask the Super Admin to open IndiaMART, choose the ERP product / stock SKU for each listing, and save.</small>}
+          {salesChannel === 'INDIAMART' && <>
+            <label>Product name<input value={selectedIndiaMartListing?.productName || ''} placeholder="Select an IndiaMART listing" readOnly /></label>
+            <label>Product SKU (IndiaMART listing)<input value={selectedIndiaMartListing?.listingSku || ''} placeholder="Select an IndiaMART listing" readOnly /><small className="field-hint">{selectedProduct ? `Stock is reserved against ERP SKU ${selectedProduct.sku}.` : 'The listing must be mapped to an active ERP product.'}</small></label>
+          </>}
+          {salesChannel === 'DIRECT' && b2bProducts.length === 0 && <small className="field-hint">{activeIndiaMartListings.length > 0 ? 'For an IndiaMART listing order, switch Sales channel to IndiaMART.' : 'No active B2B SKUs are assigned to IndiaMART yet. Ask the Production Supervisor to add the IndiaMART platform assignment in Product Catalog.'}</small>}
+          {selectedProduct && <div className="sales-stock-note"><span>{salesChannel === 'INDIAMART' ? `IndiaMART listing qty ${selectedIndiaMartListing?.listingInventory?.toLocaleString('en-IN') ?? '—'} · ERP available stock` : 'Available after existing reservations'}</span><strong>{selectedProduct.stock.toLocaleString('en-IN')} units</strong></div>}
+          {salesChannel === 'INDIAMART' && selectedProduct?.stock === 0 && <small className="field-hint">ERP stock is 0, so this listing can still be booked but the order will be backordered until finished-goods stock is recorded.</small>}
           <label>Quantity<input name="quantity" type="number" min="1" max="100000" step="1" required value={quantityDraft} onChange={event => setQuantityDraft(event.target.value)} disabled={!selectedProduct} /></label>
           {selectedProduct && Number(quantityDraft) > selectedProduct.stock && <small className="field-hint">The available {selectedProduct.stock.toLocaleString('en-IN')} units will be reserved first; the extra {Math.max(0, Number(quantityDraft) - selectedProduct.stock).toLocaleString('en-IN')} will remain backordered until stock is available.</small>}
           <label>Unit price (INR)<input type="number" min="0.01" step="0.01" required value={salesChannel === 'INDIAMART' ? selectedIndiaMartListing?.listedPrice ?? '' : unitPrice} onChange={event => setUnitPrice(event.target.value)} readOnly={salesChannel === 'INDIAMART'} /></label>
