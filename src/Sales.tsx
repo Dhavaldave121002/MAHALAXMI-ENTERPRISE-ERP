@@ -1251,9 +1251,18 @@ export function SalesOrdersView(props: {
     ? selectedIndiaMartListing ? productForIndiaMartListing(selectedIndiaMartListing) : undefined
     : b2bProducts.find(product => product.sku === selectedSku)
   const orderableIndiaMartListings = activeIndiaMartListings.filter(listing =>
-    Boolean(listing.listingSku && listing.listedPrice !== null && listing.listedPrice > 0 &&
-      productForIndiaMartListing(listing)),
+    Boolean(
+      listing.listingSku &&
+      listing.listedPrice !== null &&
+      listing.listedPrice > 0 &&
+      (!listing.productSku.trim() || productForIndiaMartListing(listing)),
+    ),
   )
+  const selectedIndiaMartListingOrderable = Boolean(selectedIndiaMartListing &&
+    orderableIndiaMartListings.some(listing => listing.id === selectedIndiaMartListing.id))
+  const canBookSelectedProduct = salesChannel === 'INDIAMART'
+    ? selectedIndiaMartListingOrderable
+    : Boolean(selectedProduct)
   const assignedLeads = leads.filter(lead => role !== 'Sales Executive' || lead.status !== 'Lost')
   const sortedOrders = [...orders].sort((a, b) => b.createdAt.localeCompare(a.createdAt))
 
@@ -1272,7 +1281,7 @@ export function SalesOrdersView(props: {
       return
     }
     if ((!isCustomCustomer && !assignedLeads.some(lead => lead.id === selectedLeadId)) ||
-        !selectedProduct || !Number.isInteger(quantity) || quantity < 1 || quantity > 100000 ||
+        !canBookSelectedProduct || !Number.isInteger(quantity) || quantity < 1 || quantity > 100000 ||
         !Number.isFinite(price) || price <= 0 ||
         salesChannel === 'INDIAMART' && !selectedIndiaMartListing) {
       setMessage('Choose an assigned lead or enter a customer name, then choose a product and a whole-number quantity up to 100,000.')
@@ -1290,7 +1299,7 @@ export function SalesOrdersView(props: {
         leadId: isCustomCustomer ? '' : selectedLeadId,
         customerName,
         customerPhone,
-        sku: selectedProduct.sku,
+        sku: selectedProduct?.sku || '',
         productName: salesChannel === 'INDIAMART' ? '' : productName,
         quantity,
         unitPrice: price,
@@ -1305,7 +1314,9 @@ export function SalesOrdersView(props: {
       setUnitPrice('')
       setQuantityDraft('')
       const backorderedQuantity = quantity - reservedQuantity
-      setMessage(backorderedQuantity > 0
+      setMessage(salesChannel === 'INDIAMART' && !selectedProduct
+        ? 'Order booked separately. No ERP stock was reserved. Map this listing to an active ERP SKU before dispatching it through ERP.'
+        : backorderedQuantity > 0
         ? `Order booked. ${reservedQuantity.toLocaleString('en-IN')} units reserved; ${backorderedQuantity.toLocaleString('en-IN')} remain backordered until stock is available.`
         : 'Order booked; all units reserved and sales target updated.')
     } catch (error) {
@@ -1346,37 +1357,38 @@ export function SalesOrdersView(props: {
             {salesChannel === 'INDIAMART'
               ? activeIndiaMartListings.map(listing => {
                   const product = productForIndiaMartListing(listing)
-                  const unavailableReason = !product
-                    ? 'ERP mapping required — ask the Super Admin'
-                    : !listing.listingSku
-                      ? 'IndiaMART SKU missing'
-                      : listing.listedPrice === null || listing.listedPrice <= 0
-                        ? 'Price missing'
+                  const unavailableReason = !listing.listingSku
+                    ? 'IndiaMART SKU missing'
+                    : listing.listedPrice === null || listing.listedPrice <= 0
+                      ? 'Price missing'
+                      : listing.productSku.trim() && !product
+                        ? 'Mapped ERP product inactive or missing'
                         : ''
                   const stockLabel = product
                     ? product.stock === 0
                       ? 'ERP stock 0 · backorder allowed'
                       : `ERP stock ${product.stock.toLocaleString('en-IN')}`
-                    : unavailableReason
+                    : unavailableReason || 'No ERP mapping · ERP stock unchanged'
                   return <option key={listing.id} value={listing.id} disabled={Boolean(unavailableReason)}>{listing.listingSku || 'SKU missing'} · {listing.productName} · Listing qty {listing.listingInventory?.toLocaleString('en-IN') ?? '—'} · {stockLabel}</option>
                 })
               : b2bProducts.map(product => <option key={product.sku} value={product.sku}>{product.name} · {product.sku} · Available {product.stock}</option>)}
           </select></label>
-          {salesChannel === 'INDIAMART' && activeIndiaMartListings.length > 0 && orderableIndiaMartListings.length === 0 && <small className="field-hint">These listings need an ERP product mapping before they can be booked. Ask the Super Admin to open IndiaMART, choose the ERP product / stock SKU for each listing, and save.</small>}
+          {salesChannel === 'INDIAMART' && activeIndiaMartListings.length > 0 && orderableIndiaMartListings.length === 0 && <small className="field-hint">Listings need an IndiaMART SKU and listed price; any saved ERP mapping must point to an active product.</small>}
           {salesChannel === 'INDIAMART' && <>
             <label>Product name<input value={selectedIndiaMartListing?.productName || ''} placeholder="Select an IndiaMART listing" readOnly /></label>
-            <label>Product SKU (IndiaMART listing)<input value={selectedIndiaMartListing?.listingSku || ''} placeholder="Select an IndiaMART listing" readOnly /><small className="field-hint">{selectedProduct ? `Stock is reserved against ERP SKU ${selectedProduct.sku}.` : 'The listing must be mapped to an active ERP product.'}</small></label>
+            <label>Product SKU (IndiaMART listing)<input value={selectedIndiaMartListing?.listingSku || ''} placeholder="Select an IndiaMART listing" readOnly /><small className="field-hint">{selectedProduct ? `Stock is reserved against ERP SKU ${selectedProduct.sku}.` : selectedIndiaMartListing ? 'This order is separate from ERP stock. Map the listing before dispatching it through ERP.' : 'ERP mapping is optional for booking.'}</small></label>
           </>}
           {salesChannel === 'DIRECT' && b2bProducts.length === 0 && <small className="field-hint">{activeIndiaMartListings.length > 0 ? 'For an IndiaMART listing order, switch Sales channel to IndiaMART.' : 'No active B2B SKUs are assigned to IndiaMART yet. Ask the Production Supervisor to add the IndiaMART platform assignment in Product Catalog.'}</small>}
           {selectedProduct && <div className="sales-stock-note"><span>{salesChannel === 'INDIAMART' ? `IndiaMART listing qty ${selectedIndiaMartListing?.listingInventory?.toLocaleString('en-IN') ?? '—'} · ERP available stock` : 'Available after existing reservations'}</span><strong>{selectedProduct.stock.toLocaleString('en-IN')} units</strong></div>}
+          {salesChannel === 'INDIAMART' && selectedIndiaMartListing && !selectedProduct && <small className="field-hint">{selectedIndiaMartListing.productSku.trim() ? 'The saved ERP mapping is inactive or missing. Ask the Super Admin to update it before booking.' : 'No ERP SKU is mapped. Booking will not create, reserve, or change ERP stock.'}</small>}
           {salesChannel === 'INDIAMART' && selectedProduct?.stock === 0 && <small className="field-hint">ERP stock is 0, so this listing can still be booked but the order will be backordered until finished-goods stock is recorded.</small>}
-          <label>Quantity<input name="quantity" type="number" min="1" max="100000" step="1" required value={quantityDraft} onChange={event => setQuantityDraft(event.target.value)} disabled={!selectedProduct} /></label>
+          <label>Quantity<input name="quantity" type="number" min="1" max="100000" step="1" required value={quantityDraft} onChange={event => setQuantityDraft(event.target.value)} disabled={!canBookSelectedProduct} /></label>
           {selectedProduct && Number(quantityDraft) > selectedProduct.stock && <small className="field-hint">The available {selectedProduct.stock.toLocaleString('en-IN')} units will be reserved first; the extra {Math.max(0, Number(quantityDraft) - selectedProduct.stock).toLocaleString('en-IN')} will remain backordered until stock is available.</small>}
           <label>Unit price (INR)<input type="number" min="0.01" step="0.01" required value={salesChannel === 'INDIAMART' ? selectedIndiaMartListing?.listedPrice ?? '' : unitPrice} onChange={event => setUnitPrice(event.target.value)} readOnly={salesChannel === 'INDIAMART'} /></label>
           <label className="sales-note-field">Order notes<input name="notes" maxLength={500} placeholder="Delivery or customer requirement" /></label>
         </div>
-        {selectedProduct && <p className="sales-amount-hint">Estimated order amount: <strong>{money((Number(quantityDraft) || 0) * (salesChannel === 'INDIAMART' ? selectedIndiaMartListing?.listedPrice || 0 : Number(unitPrice) || 0))}</strong>. Available stock is reserved atomically; any balance remains open for later fulfillment.</p>}
-        <button className="primary wide" type="submit" disabled={busy || !customerSelection || !selectedProduct}><Plus size={16} /> Book order</button>
+        {canBookSelectedProduct && <p className="sales-amount-hint">Estimated order amount: <strong>{money((Number(quantityDraft) || 0) * (salesChannel === 'INDIAMART' ? selectedIndiaMartListing?.listedPrice || 0 : Number(unitPrice) || 0))}</strong>. {salesChannel === 'INDIAMART' && !selectedProduct ? 'No ERP stock is reserved for an unmapped listing.' : 'Available stock is reserved atomically; any balance remains open for later fulfillment.'}</p>}
+        <button className="primary wide" type="submit" disabled={busy || !customerSelection || !canBookSelectedProduct}><Plus size={16} /> Book order</button>
         {message && <p className="sales-message" role="status">{message}</p>}
       </form>}
       {role === 'Sales Executive' && assignedLeads.length === 0 && <p className="local-storage-note">No open leads are assigned to you yet. You can still book an order by entering a one-time customer name.</p>}
@@ -1387,8 +1399,14 @@ export function SalesOrdersView(props: {
             const remaining = Math.max(0, order.quantity - order.fulfilledQuantity - order.cancelledQuantity)
             const reserved = Math.min(remaining, Math.max(0, order.reservedQuantity))
             const backordered = remaining - reserved
+            const currentListingSku = order.salesChannel === 'INDIAMART'
+              ? activeIndiaMartListings.find(listing => listing.id === order.indiaMartListingId)?.productSku.trim() || ''
+              : ''
+            const effectiveErpSku = order.sku || currentListingSku
+            const unmappedIndiaMartOrder = order.salesChannel === 'INDIAMART' && !effectiveErpSku
+            const mappedAfterBooking = order.salesChannel === 'INDIAMART' && !order.sku && Boolean(effectiveErpSku)
             const mayCancel = remaining > 0 && role !== 'Production Supervisor' && (role !== 'Sales Executive' || order.salesUserId === currentUserId)
-            return <tr key={order.id}><td>{dateForSales(order.createdAt)}</td><td><code>{order.id}</code></td><td>{order.salesChannel === 'INDIAMART' ? 'IndiaMART' : 'Direct'}</td><td>{order.customerName}</td><td>{order.salesUserName}</td><td><code>{order.listingSku || order.sku}</code><small>{order.listingSku ? `ERP SKU: ${order.sku}` : order.productName}</small></td><td>{order.quantity}</td><td>{money(order.unitPrice)}</td><td>{money(activeOrderAmount(order))}</td><td>{order.fulfilledQuantity} fulfilled · {remaining} open<small>{reserved} reserved · {backordered} backordered</small></td><td><span className={`status ${order.status === 'Booked' ? 'pending' : 'active'}`}>{order.status}</span></td><td>{mayCancel && <button className="secondary" disabled={busy} onClick={() => { if (window.confirm(`Cancel the remaining ${remaining} units of ${order.id}? Reserved stock will be released.`)) { setBusy(true); void cancelOrder(order.id).then(() => setMessage('Order cancelled and reserved stock released.')).catch(error => setMessage(error instanceof Error ? error.message : 'Order could not be cancelled.')).finally(() => setBusy(false)) } }}>Cancel remaining</button>}</td></tr>
+            return <tr key={order.id}><td>{dateForSales(order.createdAt)}</td><td><code>{order.id}</code></td><td>{order.salesChannel === 'INDIAMART' ? 'IndiaMART' : 'Direct'}</td><td>{order.customerName}</td><td>{order.salesUserName}</td><td><code>{order.listingSku || order.sku}</code><small>{unmappedIndiaMartOrder ? 'Not mapped to ERP · no stock reserved' : order.listingSku ? `ERP SKU: ${effectiveErpSku}` : order.productName}</small></td><td>{order.quantity}</td><td>{money(order.unitPrice)}</td><td>{money(activeOrderAmount(order))}</td><td>{order.fulfilledQuantity} fulfilled · {remaining} open<small>{unmappedIndiaMartOrder ? 'No ERP reservation · map before ERP dispatch' : mappedAfterBooking ? 'No reservation at booking · dispatch against available stock' : `${reserved} reserved · ${backordered} backordered`}</small></td><td><span className={`status ${order.status === 'Booked' ? 'pending' : 'active'}`}>{order.status}</span></td><td>{mayCancel && <button className="secondary" disabled={busy} onClick={() => { if (window.confirm(`Cancel the remaining ${remaining} units of ${order.id}? Reserved stock will be released.`)) { setBusy(true); void cancelOrder(order.id).then(() => setMessage('Order cancelled and reserved stock released.')).catch(error => setMessage(error instanceof Error ? error.message : 'Order could not be cancelled.')).finally(() => setBusy(false)) } }}>Cancel remaining</button>}</td></tr>
           })}
         </tbody></table></div> : <div className="empty-state"><FileSpreadsheet size={22} /><strong>No sales orders yet</strong><span>New bookings will be listed here for the Admin and Production Supervisor.</span></div>}
       </section>

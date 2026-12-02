@@ -1265,21 +1265,23 @@ export default function App() {
   }
 
   const createSalesOrder = async (input: { leadId: string; customerName: string; customerPhone: string; sku: string; productName: string; quantity: number; unitPrice: number; notes: string; salesChannel: 'DIRECT' | 'INDIAMART'; indiaMartListingId?: string }) => {
-    const result = await apiFetch<{ order: Record<string, unknown>; item: Record<string, unknown>; movement?: Record<string, unknown> | null; lead: Record<string, unknown> }>('/api/erp', {
+    const result = await apiFetch<{ order: Record<string, unknown>; item: Record<string, unknown> | null; movement?: Record<string, unknown> | null; lead: Record<string, unknown> }>('/api/erp', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ action: 'createSalesOrder', ...input }),
     })
     const order = toSalesOrder(result.order)
     const orders = [order, ...salesOrders.filter(existing => existing.id !== order.id)]
-    const item = toFinishedGood(result.item)
     const movement = result.movement ? toStockMovement(result.movement) : null
     setSalesOrders(orders)
     refreshSalesTargetActuals(orders)
-    setFinishedGoods(previous => [item, ...previous.filter(existing => existing.sku.toLowerCase() !== item.sku.toLowerCase())])
-    setProducts(previous => previous.map(product => product.sku.toLowerCase() === item.sku.toLowerCase()
-      ? { ...product, stock: item.availableStock }
-      : product))
+    if (result.item) {
+      const item = toFinishedGood(result.item)
+      setFinishedGoods(previous => [item, ...previous.filter(existing => existing.sku.toLowerCase() !== item.sku.toLowerCase())])
+      setProducts(previous => previous.map(product => product.sku.toLowerCase() === item.sku.toLowerCase()
+        ? { ...product, stock: item.availableStock }
+        : product))
+    }
     if (movement) setStockMovements(previous => [movement, ...previous.filter(existing => existing.id !== movement.id)])
     const savedLead = toSalesLead(result.lead)
     setSalesLeads(previous => [savedLead, ...previous.filter(lead => lead.id !== savedLead.id)])
@@ -1288,21 +1290,23 @@ export default function App() {
   }
 
   const cancelSalesOrder = async (orderId: string) => {
-    const result = await apiFetch<{ order: Record<string, unknown>; item: Record<string, unknown>; movement?: Record<string, unknown> | null }>('/api/erp', {
+    const result = await apiFetch<{ order: Record<string, unknown>; item: Record<string, unknown> | null; movement?: Record<string, unknown> | null }>('/api/erp', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ action: 'cancelSalesOrder', orderId }),
     })
     const order = toSalesOrder(result.order)
     const orders = [order, ...salesOrders.filter(existing => existing.id !== order.id)]
-    const item = toFinishedGood(result.item)
     const movement = result.movement ? toStockMovement(result.movement) : null
     setSalesOrders(orders)
     refreshSalesTargetActuals(orders)
-    setFinishedGoods(previous => [item, ...previous.filter(existing => existing.sku.toLowerCase() !== item.sku.toLowerCase())])
-    setProducts(previous => previous.map(product => product.sku.toLowerCase() === item.sku.toLowerCase()
-      ? { ...product, stock: item.availableStock }
-      : product))
+    if (result.item) {
+      const item = toFinishedGood(result.item)
+      setFinishedGoods(previous => [item, ...previous.filter(existing => existing.sku.toLowerCase() !== item.sku.toLowerCase())])
+      setProducts(previous => previous.map(product => product.sku.toLowerCase() === item.sku.toLowerCase()
+        ? { ...product, stock: item.availableStock }
+        : product))
+    }
     if (movement) setStockMovements(previous => [movement, ...previous.filter(existing => existing.id !== movement.id)])
     workbookLastRefreshAt.current = Date.now()
   }
@@ -3031,23 +3035,29 @@ function ModuleView(props: {
         channelPlatforms.includes(listing.platform.trim().toUpperCase()) &&
         listing.status.toLowerCase() === 'active'
       )
-      .map(listing => listing.productSku.toLowerCase()),
+      .map(listing => listing.productSku.trim().toLowerCase()),
       ...(deliveryChannel === 'INDIAMART'
-        ? indiaMartListings.filter(listing => listing.status === 'Active').map(listing => listing.productSku.toLowerCase())
+        ? indiaMartListings.filter(listing => listing.status === 'Active').map(listing => listing.productSku.trim().toLowerCase())
         : []),
     ])
-    const deliveryVariantMasters = new Set(products.filter(product => product.isVariant && product.status === 'Active').map(product => product.masterSku.toLowerCase()))
-    const pendingSalesOrders = salesOrders.filter(order =>
-      order.salesChannel === (deliveryChannel === 'INDIAMART' ? 'INDIAMART' : 'DIRECT') &&
-      order.quantity - order.fulfilledQuantity - order.cancelledQuantity > 0
-    )
+    const deliveryVariantMasters = new Set(products.filter(product => product.isVariant && product.status === 'Active').map(product => product.masterSku.trim().toLowerCase()))
+    const pendingSalesOrders = salesOrders.flatMap(order => {
+      if (order.salesChannel !== (deliveryChannel === 'INDIAMART' ? 'INDIAMART' : 'DIRECT') ||
+          order.quantity - order.fulfilledQuantity - order.cancelledQuantity <= 0) return []
+      if (order.sku) return [order]
+      const listing = deliveryChannel === 'INDIAMART'
+        ? indiaMartListings.find(item => item.id === order.indiaMartListingId && item.status === 'Active')
+        : undefined
+      const mappedSku = listing?.productSku.trim()
+      return mappedSku ? [{ ...order, sku: mappedSku }] : []
+    })
     const selectedBookedOrder = pendingSalesOrders.find(order => order.id === deliverySalesOrderId)
     const deliveryProducts = products.filter(product =>
       product.status === 'Active' &&
-      (deliveryChannel === 'DIRECT' || channelProductSkus.has(product.sku.toLowerCase())) &&
-      (product.isVariant || !deliveryVariantMasters.has(product.sku.toLowerCase()))
+      (deliveryChannel === 'DIRECT' || channelProductSkus.has(product.sku.trim().toLowerCase())) &&
+      (product.isVariant || !deliveryVariantMasters.has(product.sku.trim().toLowerCase()))
     )
-    const selectedDeliveryProduct = deliveryProducts.find(product => product.sku === deliverySku)
+    const selectedDeliveryProduct = deliveryProducts.find(product => product.sku.trim().toLowerCase() === deliverySku.trim().toLowerCase())
     const selectedOrderRemaining = selectedBookedOrder
       ? Math.max(0, selectedBookedOrder.quantity - selectedBookedOrder.fulfilledQuantity - selectedBookedOrder.cancelledQuantity)
       : 0
@@ -3089,13 +3099,18 @@ function ModuleView(props: {
             </select></label>}
             {deliveryPartnerChoice === 'Other' && <label>Partner name<input name="customDeliveryPartner" required maxLength={100} value={customDeliveryPartner} onChange={event => setCustomDeliveryPartner(event.target.value)} placeholder="Enter delivery partner name" /></label>}
             {deliveryPartnerReady && <>
+            {deliveryChannel === 'INDIAMART' && salesOrders.some(order =>
+              order.salesChannel === 'INDIAMART' && !order.sku &&
+              order.quantity - order.fulfilledQuantity - order.cancelledQuantity > 0 &&
+              !indiaMartListings.some(listing => listing.id === order.indiaMartListingId && listing.status === 'Active' && listing.productSku.trim()),
+            ) && <small className="field-hint">Unmapped IndiaMART orders are booked separately from ERP stock. Map the listing to an active ERP SKU before dispatching through ERP.</small>}
             {(deliveryChannel === 'DIRECT' || deliveryChannel === 'INDIAMART') && <label>Booked sales order<select required={deliveryChannel === 'INDIAMART'} value={deliverySalesOrderId} onChange={event => {
               const order = pendingSalesOrders.find(item => item.id === event.target.value)
               setDeliverySalesOrderId(order?.id || '')
               setDeliverySku(order?.sku || '')
               setDeliveryReferenceId(order?.id || '')
               const remaining = order ? Math.max(0, order.quantity - order.fulfilledQuantity - order.cancelledQuantity) : 0
-              const available = order ? Math.max(0, products.find(product => product.sku === order.sku)?.stock || 0) : 0
+              const available = order ? Math.max(0, products.find(product => product.sku.trim().toLowerCase() === order.sku.trim().toLowerCase())?.stock || 0) : 0
               const reserved = order ? Math.min(remaining, Math.max(0, order.reservedQuantity)) : 0
               setDeliveryQuantity(order ? String(Math.min(remaining, reserved + available)) : '')
               setDeliveryUnitPrice(order ? String(order.unitPrice) : '')

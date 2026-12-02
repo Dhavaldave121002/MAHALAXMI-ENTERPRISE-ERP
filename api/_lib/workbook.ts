@@ -1016,7 +1016,7 @@ export async function createWorkbookSalesOrder(input: SessionBoundInput & {
 }) {
   return callAppsScript<{
     order: Record<string, unknown>
-    item: Record<string, unknown>
+    item: Record<string, unknown> | null
     movement: Record<string, unknown> | null
     lead: Record<string, unknown>
   }>('createSalesOrder', { ...input, ...sessionBoundPayload(input) })
@@ -1045,7 +1045,7 @@ export async function saveWorkbookIndiaMartListings(input: SessionBoundInput & {
 export async function cancelWorkbookSalesOrder(input: SessionBoundInput & { orderId: string }) {
   return callAppsScript<{
     order: Record<string, unknown>
-    item: Record<string, unknown>
+    item: Record<string, unknown> | null
     movement: Record<string, unknown> | null
   }>('cancelSalesOrder', { ...input, ...sessionBoundPayload(input) })
 }

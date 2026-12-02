@@ -194,7 +194,7 @@ type SalesOrder = {
   id: string; createdAt: string; salesUserId: string; salesUserName: string; leadId: string;
   customerName: string; sku: string; salesChannel: 'DIRECT' | 'INDIAMART'; indiaMartListingId: string;
   listingSku: string; unitCost: number | null; productName: string; quantity: number; unitPrice: number;
-  amount: number; fulfilledQuantity: number; cancelledQuantity: number; status: string; notes: string
+  amount: number; fulfilledQuantity: number; cancelledQuantity: number; reservedQuantity: number; status: string; notes: string
 }
 
 function stockMovementFromRecord(row: Record<string, unknown>): StockMovement {
@@ -612,14 +612,26 @@ export function getSnapshot(data: WorkbookData, user: PublicUser) {
     const cancelledQuantity = number(row['Cancelled Quantity'])
     const unitPrice = number(row['Unit Price'])
     const amount = number(row.Amount)
+    const salesChannel = text(row['Sales Channel']) === 'INDIAMART' ? 'INDIAMART' : 'DIRECT'
+    const indiaMartListingId = text(row['IndiaMART Listing ID'])
+    const listingSku = text(row['IndiaMART SKU'])
+    const savedReservedQuantity = row['Reserved Quantity']
+    const reservedQuantity = savedReservedQuantity === undefined || savedReservedQuantity === null || savedReservedQuantity === ''
+      ? Math.max(0, quantity - fulfilledQuantity - cancelledQuantity)
+      : number(savedReservedQuantity)
+    const productSku = text(row['Product SKU'])
     const storedUnitCost = row['Unit Cost'] === undefined || row['Unit Cost'] === null || row['Unit Cost'] === ''
       ? null
       : Number(row['Unit Cost'])
-    if (!text(row['Sales User ID']) || !text(row['Product SKU']) ||
+    const unmappedIndiaMartOrder = salesChannel === 'INDIAMART' && !productSku &&
+      Boolean(indiaMartListingId && listingSku) && reservedQuantity === 0 && fulfilledQuantity === 0
+    if (!text(row['Sales User ID']) || (!productSku && !unmappedIndiaMartOrder) ||
         !Number.isInteger(quantity) || quantity < 1 ||
         !Number.isInteger(fulfilledQuantity) || fulfilledQuantity < 0 ||
         !Number.isInteger(cancelledQuantity) || cancelledQuantity < 0 ||
         fulfilledQuantity + cancelledQuantity > quantity ||
+        !Number.isInteger(reservedQuantity) || reservedQuantity < 0 ||
+        reservedQuantity > quantity - fulfilledQuantity - cancelledQuantity ||
         unitPrice <= 0 || amount <= 0 ||
         storedUnitCost !== null && (!Number.isFinite(storedUnitCost) || storedUnitCost < 0)) {
       throw new ApiError(503, 'The Sales_Orders sheet contains an invalid order record.')
@@ -631,17 +643,18 @@ export function getSnapshot(data: WorkbookData, user: PublicUser) {
       salesUserName: text(row['Sales User Name']),
       leadId: text(row['Lead ID']),
       customerName: text(row['Customer Name']),
-      sku: text(row['Product SKU']),
-      salesChannel: text(row['Sales Channel']) === 'INDIAMART' ? 'INDIAMART' : 'DIRECT',
-      indiaMartListingId: text(row['IndiaMART Listing ID']),
-      listingSku: text(row['IndiaMART SKU']),
-        unitCost: user.role === 'Super Admin' ? storedUnitCost : null,
+      sku: productSku,
+      salesChannel,
+      indiaMartListingId,
+      listingSku,
+      unitCost: user.role === 'Super Admin' ? storedUnitCost : null,
       productName: text(row['Product Name']),
       quantity,
       unitPrice,
       amount,
       fulfilledQuantity,
       cancelledQuantity,
+      reservedQuantity,
       status: text(row.Status),
       notes: text(row.Notes),
     }]
