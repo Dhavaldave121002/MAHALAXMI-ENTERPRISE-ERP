@@ -466,7 +466,7 @@ function parseWorkbook(workbook: XLSX.WorkBook, defaultPlatform: string, default
   if (!sheet) throw new Error('The selected workbook has no worksheet.')
   if (sheetName === 'Order Payments') return parseMeeshoWorkbook(workbook)
   const rows = XLSX.utils.sheet_to_json<Record<string, unknown>>(sheet, { defval: '', raw: false })
-  if (!rows.length) throw new Error('The selected report has no transaction rows.')
+  if (!rows.length) throw new Error('This report has no transaction rows. It may contain only column headings; download a populated report or add rows using the standard template.')
   const headers = Object.keys(rows[0]).map(normalizeHeader)
   if (headers.includes('settlementid') && headers.includes('transactiontype') &&
       headers.includes('amountdescription') && headers.includes('amount') && headers.includes('totalamount')) {
@@ -964,7 +964,7 @@ export function MarketplaceReconciliationView({ user }: Props) {
       </div>
       <div className="reconciliation-import-notes">
         <p>Prepare <strong>ORDER</strong> rows with sales, fees, SKU, quantity, and total product cost. Add a separate <strong>SETTLEMENT</strong> row for each payout, including its expected amount and optional bank credit.</p>
-        <p>For Amazon, import the Orders export as Orders / transactions, then import the Payments/Settlement report as Settlements / bank credits. The payout import excludes its overlapping order lines to avoid double-counting sales. For Meesho, choose MEESHO and upload the full payment workbook once: its Order Payments and Ads Cost tabs are imported together, regardless of the report-type selector. Referral Payments and Compensation and Recovery tabs must have no transaction rows. Re-uploading the same report skips records already saved. Upload TAX_INVOICE ZIPs in the separate Meesho tax invoice section. For other exports with different headers, map/copy the data into the template. Blank product cost or bank credit is flagged rather than guessed.</p>
+        <p>For Amazon, import the Orders export as Orders / transactions, then import the Payments/Settlement report as Settlements / bank credits. The payout import excludes its overlapping order lines to avoid double-counting sales. For Flipkart, choose FLIPKART and Orders / transactions for a populated Orders workbook; it imports order IDs, SKUs, and quantities only, not sales or payout amounts. Flipkart invoice-PDF ZIPs are not reconciliation reports and cannot be uploaded here. For Meesho, choose MEESHO and upload the full payment workbook once: its Order Payments and Ads Cost tabs are imported together, regardless of the report-type selector. Referral Payments and Compensation and Recovery tabs must have no transaction rows. Re-uploading the same report skips records already saved. Upload Meesho TAX_INVOICE ZIPs in the separate tax invoice section. For other exports with different headers, map/copy the data into the template. Blank product cost or bank credit is flagged rather than guessed.</p>
         <p>{isAdmin
           ? 'As Super Admin, you can import reports for any supported marketplace.'
           : `Your account can import only platforms assigned by the Super Admin: ${availablePlatforms.join(', ') || 'none assigned'}.`}</p>
