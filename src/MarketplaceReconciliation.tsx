@@ -5,7 +5,7 @@ import { unzip } from 'fflate'
 
 type MarketplaceRecord = {
   id: string
-  recordType: 'ORDER' | 'SETTLEMENT'
+  recordType: 'ORDER' | 'SETTLEMENT' | 'EXPENSE'
   recordId: string
   platform: string
   transactionDate: string
@@ -304,7 +304,7 @@ function parseFlipkartOrders(rows: Record<string, unknown>[]) {
 
 function parseMeeshoWorkbook(workbook: XLSX.WorkBook) {
   const sheet = workbook.Sheets['Order Payments']
-  if (!sheet) return []
+  if (!sheet) throw new Error('This Meesho workbook is missing its Order Payments worksheet.')
   const rows = XLSX.utils.sheet_to_json<(string | number | null)[]>(sheet, {
     header: 1,
     range: 3,
@@ -380,7 +380,78 @@ function parseMeeshoWorkbook(workbook: XLSX.WorkBook) {
       })
     }
   })
-  return [...orders, ...settlements.values()]
+  const adExpenses = parseMeeshoAdsCosts(workbook)
+  ;['Referral Payments', 'Compensation and Recovery'].forEach(sheetName => {
+    const supplementalSheet = workbook.Sheets[sheetName]
+    if (!supplementalSheet) return
+    const supplementalRows = XLSX.utils.sheet_to_json<(string | number | null)[]>(supplementalSheet, {
+      header: 1,
+      range: 2,
+      defval: '',
+      blankrows: false,
+    })
+    const hasUnsupportedRows = supplementalRows.some(row =>
+      row.some(value => String(value ?? '').trim() && !/no data is available/i.test(String(value))),
+    )
+    if (hasUnsupportedRows) {
+      throw new Error(`The Meesho ${sheetName} tab contains data that is not supported by this importer yet.`)
+    }
+  })
+  return [...orders, ...settlements.values(), ...adExpenses]
+}
+
+function parseMeeshoAdsCosts(workbook: XLSX.WorkBook) {
+  const sheet = workbook.Sheets['Ads Cost']
+  if (!sheet) return []
+  const rows = XLSX.utils.sheet_to_json<(string | number | null)[]>(sheet, {
+    header: 1,
+    range: 3,
+    defval: '',
+    blankrows: false,
+  })
+  const expenses: Record<string, unknown>[] = []
+  rows.forEach((values, index) => {
+    if (!values.some(value => String(value ?? '').trim())) return
+    const deductionDate = normalizeDate(values[1])
+    const durationDate = normalizeDate(values[0])
+    const netAdCost = cleanAmount(values[5])
+    const gst = cleanAmount(values[6])
+    const totalAdsCost = cleanAmount(values[7])
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(deductionDate) ||
+        !/^\d{4}-\d{2}-\d{2}$/.test(durationDate)) {
+      throw new Error(`Meesho Ads Cost row ${index + 4} is missing a valid deduction date or duration.`)
+    }
+    if (Math.round((netAdCost + gst) * 100) !== Math.round(totalAdsCost * 100)) {
+      throw new Error(`Meesho Ads Cost row ${index + 4} has a total that does not match ad cost plus GST.`)
+    }
+    const recordId = `MEESHO_ADS:${durationDate}:${deductionDate}:${index + 4}`
+    if (recordId.length > 200) {
+      throw new Error(`Meesho Ads Cost row ${index + 4} has an invalid record ID.`)
+    }
+    if (totalAdsCost === 0) return
+    expenses.push({
+      recordType: 'EXPENSE',
+      recordId,
+      platform: 'MEESHO',
+      transactionDate: deductionDate,
+      orderId: '',
+      settlementId: '',
+      platformSku: '',
+      erpSku: '',
+      quantity: 0,
+      grossSales: 0,
+      refunds: 0,
+      marketplaceFees: 0,
+      shippingFees: 0,
+      advertisingFees: -totalAdsCost,
+      otherCharges: 0,
+      taxWithheld: 0,
+      productCost: null,
+      expectedSettlement: 0,
+      bankCredit: null,
+    })
+  })
+  return expenses
 }
 
 function parseWorkbook(workbook: XLSX.WorkBook, defaultPlatform: string, defaultType: 'ORDER' | 'SETTLEMENT') {
@@ -438,6 +509,10 @@ function summarize(records: MarketplaceRecord[]) {
         result.costedFees += toNumber(record, 'marketplaceFees') + toNumber(record, 'shippingFees') +
           toNumber(record, 'advertisingFees') + toNumber(record, 'otherCharges')
       }
+    } else if (record.recordType === 'EXPENSE') {
+      const advertisingExpense = toNumber(record, 'advertisingFees') + toNumber(record, 'otherCharges')
+      result.fees += advertisingExpense
+      result.advertisingExpenses += advertisingExpense
     } else {
       result.settlements += 1
       result.expected += toNumber(record, 'expectedSettlement')
@@ -452,6 +527,7 @@ function summarize(records: MarketplaceRecord[]) {
   }, {
     orders: 0, gross: 0, refunds: 0, fees: 0, cost: 0, tax: 0,
     costedGross: 0, costedRefunds: 0, costedFees: 0,
+    advertisingExpenses: 0,
     settlements: 0, expected: 0, matchedExpected: 0, bank: 0, uncosted: 0, unmatched: 0,
   })
 }
@@ -888,7 +964,7 @@ export function MarketplaceReconciliationView({ user }: Props) {
       </div>
       <div className="reconciliation-import-notes">
         <p>Prepare <strong>ORDER</strong> rows with sales, fees, SKU, quantity, and total product cost. Add a separate <strong>SETTLEMENT</strong> row for each payout, including its expected amount and optional bank credit.</p>
-        <p>For Amazon, import the Orders export as Orders / transactions, then import the Payments/Settlement report as Settlements / bank credits. The payout import excludes its overlapping order lines to avoid double-counting sales. Meesho payment workbooks import both orders and payouts from the Order Payments tab in one upload; other tabs such as Ads Cost are not imported here. Use the separate Meesho tax invoice section for TAX_INVOICE ZIPs. For other exports with different headers, map/copy the data into the template. Blank product cost or bank credit is flagged rather than guessed.</p>
+        <p>For Amazon, import the Orders export as Orders / transactions, then import the Payments/Settlement report as Settlements / bank credits. The payout import excludes its overlapping order lines to avoid double-counting sales. For Meesho, choose MEESHO and upload the full payment workbook once: its Order Payments and Ads Cost tabs are imported together, regardless of the report-type selector. Referral Payments and Compensation and Recovery tabs must have no transaction rows. Re-uploading the same report skips records already saved. Upload TAX_INVOICE ZIPs in the separate Meesho tax invoice section. For other exports with different headers, map/copy the data into the template. Blank product cost or bank credit is flagged rather than guessed.</p>
         <p>{isAdmin
           ? 'As Super Admin, you can import reports for any supported marketplace.'
           : `Your account can import only platforms assigned by the Super Admin: ${availablePlatforms.join(', ') || 'none assigned'}.`}</p>
@@ -991,7 +1067,8 @@ export function MarketplaceReconciliationView({ user }: Props) {
     </section>
   }
 
-  const profit = summary.costedGross - summary.costedRefunds - summary.costedFees - summary.cost
+  const profit = summary.costedGross - summary.costedRefunds - summary.costedFees - summary.cost -
+    summary.advertisingExpenses
   return <section className="marketplace-reconciliation">
     <div className="page-heading">
       <div><p>FINANCE & RECONCILIATION</p><h1>Marketplace Reconciliation</h1><span className="dashboard-description">Consolidated imported marketplace orders, costs, and settlement matching.</span></div>
@@ -1012,7 +1089,8 @@ export function MarketplaceReconciliationView({ user }: Props) {
     {loading ? <div className="panel empty-state" role="status">Loading marketplace reports…</div> : <>
       <div className="reconciliation-metrics">
         <article className="panel"><span>Gross sales</span><strong>{formatCurrency(summary.gross)}</strong></article>
-        <article className="panel"><span>Contribution (costed orders)</span><strong>{formatCurrency(profit)}</strong><small>Excludes uncosted orders and unallocated ERP overhead.</small></article>
+        <article className="panel"><span>Contribution after ads</span><strong>{formatCurrency(profit)}</strong><small>Ads are separate expenses; excludes uncosted orders and unallocated ERP overhead.</small></article>
+        <article className="panel"><span>Marketplace ad expenses</span><strong>{formatCurrency(summary.advertisingExpenses)}</strong><small>Includes Meesho ad costs and GST from the Ads Cost tab.</small></article>
         <article className="panel"><span>Expected settlement</span><strong>{formatCurrency(summary.expected)}</strong></article>
         <article className="panel"><span>Bank credited</span><strong>{formatCurrency(summary.bank)}</strong></article>
         <article className="panel"><span>Matched payout variance</span><strong>{formatCurrency(summary.matchedExpected - summary.bank)}</strong><small>Only settlement rows with bank credit entered</small></article>
@@ -1028,7 +1106,7 @@ export function MarketplaceReconciliationView({ user }: Props) {
             <tbody>{byPlatform.map(row => <tr key={row.platform}>
               <td><strong>{row.platform}</strong></td><td>{row.orders}</td><td>{formatCurrency(row.gross)}</td>
               <td>{formatCurrency(row.refunds)}</td><td>{formatCurrency(row.fees)}</td><td>{formatCurrency(row.cost)}</td>
-              <td>{formatCurrency(row.costedGross - row.costedRefunds - row.costedFees - row.cost)}</td>
+              <td>{formatCurrency(row.costedGross - row.costedRefunds - row.costedFees - row.cost - row.advertisingExpenses)}</td>
               <td>{formatCurrency(row.expected)}</td><td>{formatCurrency(row.bank)}</td><td>{row.uncosted}</td>
             </tr>)}</tbody>
           </table></div>}

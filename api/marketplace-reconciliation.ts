@@ -130,7 +130,7 @@ function storedAmount(value: unknown, label: string, optional = false) {
 
 function marketplaceRecord(row: Record<string, unknown>) {
   const recordType = text(row['Record Type'], 'Stored Record Type', true)
-  if (recordType !== 'ORDER' && recordType !== 'SETTLEMENT') {
+  if (recordType !== 'ORDER' && recordType !== 'SETTLEMENT' && recordType !== 'EXPENSE') {
     throw new ApiError(503, 'Stored marketplace reconciliation data has an invalid record type.')
   }
   const recordId = String(row['Record ID'] || '')
@@ -167,8 +167,8 @@ function normalizeRow(value: unknown, index: number, user: PublicUser) {
   }
   const source = value as Record<string, unknown>
   const recordType = text(source.recordType, 'Record Type', true).toUpperCase()
-  if (recordType !== 'ORDER' && recordType !== 'SETTLEMENT') {
-    throw new ApiError(400, `Row ${index + 2}: Record Type must be ORDER or SETTLEMENT.`)
+  if (recordType !== 'ORDER' && recordType !== 'SETTLEMENT' && recordType !== 'EXPENSE') {
+    throw new ApiError(400, `Row ${index + 2}: Record Type must be ORDER, SETTLEMENT, or EXPENSE.`)
   }
   const platform = platformOf(source.platform)
   if (user.role === 'E-commerce Executive' && !user.platforms.includes(platform)) {
@@ -203,6 +203,9 @@ function normalizeRow(value: unknown, index: number, user: PublicUser) {
       (source.expectedSettlement === undefined || source.expectedSettlement === null || source.expectedSettlement === '')) {
     throw new ApiError(400, `Row ${index + 2}: Expected Settlement is required for SETTLEMENT rows.`)
   }
+  if (recordType === 'EXPENSE' && platform !== 'MEESHO') {
+    throw new ApiError(400, `Row ${index + 2}: EXPENSE rows are currently supported only for MEESHO Ads Cost imports.`)
+  }
 
   const amounts = {
     grossSales: amount(source.grossSales, 'Gross Sales'),
@@ -216,12 +219,15 @@ function normalizeRow(value: unknown, index: number, user: PublicUser) {
     expectedSettlement: amount(source.expectedSettlement, 'Expected Settlement'),
     bankCredit: amount(source.bankCredit, 'Bank Credit', true),
   }
-  const nonNegativeAmounts = [
+  const amountEntries: Array<readonly [string, number | null]> = [
     ['Gross Sales', amounts.grossSales], ['Refunds', amounts.refunds],
     ['Marketplace Fees', amounts.marketplaceFees], ['Shipping Fees', amounts.shippingFees],
     ['Advertising Fees', amounts.advertisingFees], ['Tax Withheld', amounts.taxWithheld],
     ['Product Cost', amounts.productCost], ['Bank Credit', amounts.bankCredit],
-  ] as const
+  ]
+  const nonNegativeAmounts = amountEntries.filter(
+    ([label]) => label !== 'Advertising Fees' || recordType !== 'EXPENSE',
+  )
   for (const [label, value] of nonNegativeAmounts) {
     if (value !== null && value < 0) throw new ApiError(400, `Row ${index + 2}: ${label} cannot be negative.`)
   }
@@ -235,6 +241,14 @@ function normalizeRow(value: unknown, index: number, user: PublicUser) {
        amounts.advertisingFees !== 0 || amounts.otherCharges !== 0 || amounts.taxWithheld !== 0 ||
        amounts.productCost !== null)) {
     throw new ApiError(400, `Row ${index + 2}: Put order and SKU amounts only on ORDER rows.`)
+  }
+  if (recordType === 'EXPENSE' &&
+      (orderId || settlementId || platformSku || erpSku || quantity !== 0 ||
+       amounts.grossSales !== 0 || amounts.refunds !== 0 || amounts.marketplaceFees !== 0 ||
+       amounts.shippingFees !== 0 || amounts.advertisingFees === 0 || amounts.otherCharges !== 0 ||
+       amounts.taxWithheld !== 0 || amounts.productCost !== null ||
+       amounts.expectedSettlement !== 0 || amounts.bankCredit !== null)) {
+    throw new ApiError(400, `Row ${index + 2}: EXPENSE rows must contain only an advertising expense, without order or payout amounts.`)
   }
 
   return {

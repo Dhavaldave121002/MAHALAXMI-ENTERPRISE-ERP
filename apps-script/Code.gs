@@ -4420,9 +4420,16 @@
         return withWriteLock_(function () {
           const target = ensureStockSheet_(spreadsheet, 'Marketplace_Reconciliation', headers)
           const existing = readSheetRecords_(spreadsheet, 'Marketplace_Reconciliation')
-          const seen = {}
+          const seen = Object.create(null)
+          const recordKey = function (platform, recordType, recordId) {
+            return JSON.stringify([
+              String(platform || '').trim().toUpperCase(),
+              String(recordType || '').trim().toUpperCase(),
+              String(recordId || '').trim().toUpperCase(),
+            ])
+          }
           existing.forEach(function (record) {
-            const key = [record.Platform, record['Record Type'], record['Record ID']].join('|').toUpperCase()
+            const key = recordKey(record.Platform, record['Record Type'], record['Record ID'])
             seen[key] = true
           })
           let imported = 0
@@ -4434,8 +4441,8 @@
               throw apiError_(400, 'Marketplace report row ' + (index + 2) + ' is invalid.')
             }
             const recordType = String(source.recordType || '').trim().toUpperCase()
-            if (recordType !== 'ORDER' && recordType !== 'SETTLEMENT') {
-              throw apiError_(400, 'Marketplace report row ' + (index + 2) + ' must be ORDER or SETTLEMENT.')
+            if (recordType !== 'ORDER' && recordType !== 'SETTLEMENT' && recordType !== 'EXPENSE') {
+              throw apiError_(400, 'Marketplace report row ' + (index + 2) + ' must be ORDER, SETTLEMENT, or EXPENSE.')
             }
             const platform = assertEcommercePlatformAccess_(payload, source.platform, spreadsheet)
             const recordId = String(source.recordId || '').trim()
@@ -4449,10 +4456,11 @@
                 !/^\d{4}-\d{2}-\d{2}$/.test(transactionDate) ||
                 !Number.isInteger(quantity) || quantity < 0 ||
                 (recordType === 'ORDER' && (!orderId || (!platformSku && !erpSku) || quantity < 1)) ||
-                (recordType === 'SETTLEMENT' && !settlementId)) {
+                (recordType === 'SETTLEMENT' && !settlementId) ||
+                (recordType === 'EXPENSE' && platform !== 'MEESHO')) {
               throw apiError_(400, 'Marketplace report row ' + (index + 2) + ' is missing required fields or has invalid values.')
             }
-            const key = [platform, recordType, recordId].join('|').toUpperCase()
+            const key = recordKey(platform, recordType, recordId)
             if (seen[key]) {
               duplicates += 1
               return
@@ -4491,6 +4499,15 @@
                 throw apiError_(400, 'Marketplace report row ' + (index + 2) + ' has an invalid ' + field + '.')
               }
             })
+            if (recordType === 'EXPENSE' &&
+                (orderId || settlementId || platformSku || erpSku || quantity !== 0 ||
+                 record['Gross Sales'] !== 0 || record.Refunds !== 0 ||
+                 record['Marketplace Fees'] !== 0 || record['Shipping Fees'] !== 0 ||
+                 record['Advertising Fees'] === 0 || record['Other Charges'] !== 0 ||
+                 record['Tax Withheld'] !== 0 || record['Product Cost'] !== '' ||
+                 record['Expected Settlement'] !== 0 || record['Bank Credit'] !== '')) {
+              throw apiError_(400, 'Marketplace report row ' + (index + 2) + ' EXPENSE must contain only an advertising expense, without order or payout amounts.')
+            }
             rowsToAppend.push(target.headers.map(function (header) {
               return safeCellValue_(record[header] === undefined ? '' : record[header])
             }))
