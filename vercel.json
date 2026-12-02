@@ -6,6 +6,9 @@
     "api/auth.ts": {
       "maxDuration": 45
     },
+    "api/users.ts": {
+      "maxDuration": 45
+    },
     "api/erp.ts": {
       "maxDuration": 75
     }

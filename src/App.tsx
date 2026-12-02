@@ -719,6 +719,10 @@ export default function App() {
   const [graphicDesignTasks, setGraphicDesignTasks] = useState<GraphicDesignTask[]>([])
   const [activityAuditWarning, setActivityAuditWarning] = useState('')
   const [toast, setToast] = useState('')
+  const notify = useCallback((message: string) => {
+    setToast(message)
+    window.setTimeout(() => setToast(current => current === message ? '' : current), 2600)
+  }, [])
   const [notificationsOpen, setNotificationsOpen] = useState(false)
   const screenRecordingRef = useRef<ScreenRecordingController>(null)
   const fileRef = useRef<HTMLInputElement>(null)
@@ -846,10 +850,10 @@ export default function App() {
         if (active) setUsers(result.users || [])
       })
       .catch(error => {
-        if (active) setToast(error instanceof Error ? error.message : 'Could not load user accounts')
+        if (active) notify(error instanceof Error ? error.message : 'Could not load user accounts')
       })
     return () => { active = false }
-  }, [sessionUser])
+  }, [sessionUser, notify])
   useEffect(() => {
     let active = true
     if (!sessionUser) {
@@ -898,8 +902,6 @@ export default function App() {
       document.removeEventListener('visibilitychange', refresh)
     }
   }, [sessionUser, refreshWorkbook])
-
-  const notify = (message: string) => { setToast(message); setTimeout(() => setToast(''), 2600) }
 
   const globalSearchResults = useMemo(() => {
     const query = search.trim().toLowerCase()
