@@ -1812,6 +1812,8 @@ function ModuleView(props: {
   const [auditLoading, setAuditLoading] = useState(true)
   const [auditError, setAuditError] = useState('')
   const [auditRetentionDays, setAuditRetentionDays] = useState(90)
+  const [stockMovementSaving, setStockMovementSaving] = useState(false)
+  const stockMovementSavingRef = useRef(false)
   const [employeeDirectoryLoading, setEmployeeDirectoryLoading] = useState(false)
   const [employeeDirectoryError, setEmployeeDirectoryError] = useState('')
   const [catalogFormOpen, setCatalogFormOpen] = useState<'product' | 'variant' | 'listing' | null>(null)
@@ -2669,7 +2671,7 @@ function ModuleView(props: {
     const form = new FormData(formElement)
     const kind = String(form.get('kind')) === 'raw' ? 'raw' : 'finished'
     try {
-      await applyStockMovement({
+      const saved = await saveStockMovementOnce({
         kind,
         sku: String(form.get('sku')),
         type: String(form.get('type')),
@@ -2681,9 +2683,22 @@ function ModuleView(props: {
         machineId: String(form.get('machineId') || ''),
         reason: String(form.get('reason') || ''),
       })
-      formElement.reset()
+      if (saved) formElement.reset()
     } catch (error) {
       notify(error instanceof Error ? error.message : 'Stock movement could not be saved')
+    }
+  }
+
+  const saveStockMovementOnce = async (input: Parameters<typeof applyStockMovement>[0]) => {
+    if (stockMovementSavingRef.current) return false
+    stockMovementSavingRef.current = true
+    setStockMovementSaving(true)
+    try {
+      await applyStockMovement(input)
+      return true
+    } finally {
+      stockMovementSavingRef.current = false
+      setStockMovementSaving(false)
     }
   }
 
@@ -2786,7 +2801,7 @@ function ModuleView(props: {
       return
     }
     try {
-      await applyStockMovement({
+      const saved = await saveStockMovementOnce({
         kind: 'finished',
         sku: dispatch.sku,
         type,
@@ -2797,8 +2812,10 @@ function ModuleView(props: {
         salesChannel: dispatch.salesChannel,
         linkToDispatch: true,
       })
-      formElement.reset()
-      setReturnDispatchId('')
+      if (saved) {
+        formElement.reset()
+        setReturnDispatchId('')
+      }
     } catch (error) {
       notify(error instanceof Error ? error.message : 'Order return or damage could not be saved')
     }
@@ -2818,7 +2835,7 @@ function ModuleView(props: {
       ? String(form.get('customDeliveryPartner') || '').trim()
       : partnerChoice
     try {
-      await applyStockMovement({
+      const saved = await saveStockMovementOnce({
         kind: 'finished',
         type: 'Dispatch',
         sku: String(form.get('sku') || ''),
@@ -2830,6 +2847,7 @@ function ModuleView(props: {
         salesChannel,
         deliveryPartner,
       })
+      if (!saved) return
       formElement.reset()
       setDeliveryChannel('')
       setDeliveryPartnerChoice('')
@@ -2885,7 +2903,7 @@ function ModuleView(props: {
           <label>{kind === 'raw' ? 'Machine ID (optional)' : 'Machine ID (optional)'}<input name="machineId" maxLength={100} placeholder="Machine reference" /></label>
           <label className="stock-reason">Reason<input name="reason" maxLength={300} placeholder="Reason / notes" /></label>
         </div>
-        <button className="primary wide" type="submit" disabled={!canManageStock || itemOptions.length === 0 || (kind === 'raw' && currentMovementType === 'Purchase Inward' && !suppliers.some(supplier => supplier.status.toLowerCase() === 'active'))}><Plus size={17} /> Post movement</button>
+        <button className="primary wide" type="submit" disabled={stockMovementSaving || !canManageStock || itemOptions.length === 0 || (kind === 'raw' && currentMovementType === 'Purchase Inward' && !suppliers.some(supplier => supplier.status.toLowerCase() === 'active'))}><Plus size={17} /> {stockMovementSaving ? 'Saving stock movement…' : 'Post movement'}</button>
         {!canManageStock && <p className="local-storage-note">Read-only view. Only the Production Supervisor can post stock movements.</p>}
         {canManageStock && itemOptions.length === 0 && <p className="local-storage-note">{kind === 'raw' ? 'Add a raw material before posting a movement.' : 'Add a product or SKU before posting finished-goods stock.'}</p>}
         {kind === 'raw' && currentMovementType === 'Purchase Inward' && !suppliers.some(supplier => supplier.status.toLowerCase() === 'active') && <p className="local-storage-note">Add an active supplier before recording a purchase.</p>}
@@ -3144,7 +3162,7 @@ function ModuleView(props: {
             <label className="delivery-note">Delivery notes<input name="reason" maxLength={300} placeholder="Optional delivery note" /></label>
             </>}
           </div>
-          {deliveryPartnerReady && <button className="primary wide" type="submit" disabled={!canManageDelivery || deliveryProducts.length === 0 || deliveryChannel === 'INDIAMART' && !selectedBookedOrder || Boolean(selectedBookedOrder) && selectedOrderDispatchable <= 0}>Save delivery and dispatch stock</button>}
+          {deliveryPartnerReady && <button className="primary wide" type="submit" disabled={stockMovementSaving || !canManageDelivery || deliveryProducts.length === 0 || deliveryChannel === 'INDIAMART' && !selectedBookedOrder || Boolean(selectedBookedOrder) && selectedOrderDispatchable <= 0}>{stockMovementSaving ? 'Saving stock movement…' : 'Save delivery and dispatch stock'}</button>}
           {canManageDelivery && deliveryPartnerReady && deliveryProducts.length === 0 && <p className="local-storage-note">Add an active {deliveryChannel} marketplace listing in Product Catalog before recording a delivery for this platform.</p>}
         </form> : <>
           <form className="panel form-card return-order-form" onSubmit={event => {
@@ -3172,7 +3190,7 @@ function ModuleView(props: {
               <label>Quantity<input name="quantity" type="number" min="1" step="1" max={selectedReturnDispatch?.remainingQuantity || undefined} required disabled={!selectedReturnDispatch} /></label>
               <label className="delivery-note">Notes<input name="reason" maxLength={300} placeholder="Optional reason or condition details" /></label>
             </div>
-            <button className="primary wide" type="submit" disabled={!canManageDelivery || !selectedReturnDispatch}>Save order return / damage</button>
+            <button className="primary wide" type="submit" disabled={stockMovementSaving || !canManageDelivery || !selectedReturnDispatch}>{stockMovementSaving ? 'Saving stock movement…' : 'Save order return / damage'}</button>
             {canManageDelivery && returnChannel && platformReturnDispatches.length === 0 && <p className="local-storage-note">No returnable shipped orders are recorded for {returnChannel}. Older deliveries without an order number can still be entered manually below.</p>}
           </form>
           <details className="panel return-manual-entry">
